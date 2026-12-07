@@ -116,7 +116,7 @@ while [[ "$#" -gt 0 ]]; do
         ;;
     -h | --help) usage ;;
     *)
-        echo "Unknown parameter passed: $1"
+        echo "ERROR: Unknown parameter passed: $1"
         usage
         ;;
     esac

@@ -42,8 +42,7 @@ KPM_VERSION="KPM_V3_00" # KPM_V2_03, KPM_V3_00
 USE_IMSCOPE=false
 TELNET_SERVER=true
 
-E2_TERM_PORT=36421            # Default is 36421, which will result in no modification
-E2_TERM_PORT_SUBSTITUTE=36423 # If E2_TERM_PORT is used already, substitute it before replacing with E2_TERM_PORT
+E2_TERM_PORT=36421 # Default is 36421, which will result in no modification
 SHARE_FLEXRIC_DIR_FROM_TESTBED=false
 SHARE_OAI_DIR_FROM_UE=true
 
@@ -125,32 +124,12 @@ if [ ! -d "$FLEXRIC_DIR/src/agent/e2_agent_api.c" ]; then
 fi
 
 FLEXRIC_PATCH_DIR="../RAN_Intelligent_Controllers/Flexible-RIC"
-if [ -f "$FLEXRIC_PATCH_DIR/install_scripts/apply_patches.sh" ] && [ ! -f "$FLEXRIC_DIR/README.previous.md" ]; then
+if [ -f "$FLEXRIC_PATCH_DIR/install_scripts/apply_patches.sh" ] && [ ! -f "$FLEXRIC_DIR/apply_patches.sh" ]; then
     echo "Applying FlexRIC patches to openairinterface5g/openair2/E2AP/flexric..."
     "$FLEXRIC_PATCH_DIR/install_scripts/apply_patches.sh" "$FLEXRIC_DIR"
-    if [ ! -f "$FLEXRIC_DIR/README.previous.md" ]; then
-        echo "WARNING: Could not verify that FlexRIC patches were applied successfully."
-        sleep 10
-    fi
 fi
 
-CURRENT_E2_PORT=$(sed -nE 's/.*e2ap_server_port *= *([0-9]+);/\1/p' $FLEXRIC_DIR/src/agent/e2_agent_api.c)
-if [ -z "$CURRENT_E2_PORT" ]; then
-    echo "ERROR: e2ap_server_port not found in $FLEXRIC_DIR/src/agent/e2_agent_api.c" >&2
-    exit 1
-fi
-# Check if the substitute port is already in use
-if sudo find $FLEXRIC_DIR/ -type f -exec grep -l -w "$E2_TERM_PORT_SUBSTITUTE" {} + | grep -q .; then
-    echo "ERROR: The E2 Termination Port Substitute ($E2_TERM_PORT_SUBSTITUTE) is already in use in the following files. Please choose a different substitute port."
-    sudo find $FLEXRIC_DIR/ -type f -exec grep -l -w "$E2_TERM_PORT_SUBSTITUTE" {} +
-    exit 1
-fi
-# Configure the E2 termination port
-if [ "$E2_TERM_PORT" != "$CURRENT_E2_PORT" ]; then
-    sudo find $FLEXRIC_DIR/ -type f -exec sed -i "s/$CURRENT_E2_PORT/$E2_TERM_PORT_SUBSTITUTE/g" {} + # Change current port to substitute
-    sudo find $FLEXRIC_DIR/ -type f -exec sed -i "s/$E2_TERM_PORT_SUBSTITUTE/$E2_TERM_PORT/g" {} +    # Change substitute to specified port
-    echo "Configured E2 termination from port $CURRENT_E2_PORT to port $E2_TERM_PORT"
-fi
+sed -i -E "s/^(#define E2AP_DEFAULT_PORT) [0-9]+$/\\1 $E2_TERM_PORT/" "$FLEXRIC_DIR/src/util/conf_file.h"
 
 # Increase FR_CONF_FILE_LEN from 128 to 1024 to prevent buffer overflows with long paths
 sed -i 's/#define FR_CONF_FILE_LEN 128/#define FR_CONF_FILE_LEN 1024/g' "$FLEXRIC_DIR/src/util/conf_file.h"

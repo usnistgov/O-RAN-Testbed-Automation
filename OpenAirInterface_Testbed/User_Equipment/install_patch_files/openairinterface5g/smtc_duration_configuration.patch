@@ -1,0 +1,91 @@
+--- a/openair2/GNB_APP/gnb_config.c
++++ b/openair2/GNB_APP/gnb_config.c
+@@ -1098,7 +1098,7 @@
+     info.fdd = read_fdd_config(scc);
+   }
+ 
+-  NR_MeasurementTimingConfiguration_t *mtc = get_new_MeasurementTimingConfiguration(scc);
++  NR_MeasurementTimingConfiguration_t *mtc = get_new_MeasurementTimingConfiguration(scc, *gnb_p[GNB_SMTC_DURATION_IDX].iptr);
+   uint8_t buf[1024];
+   int len = encode_MeasurementTimingConfiguration(mtc, buf, sizeof(buf));
+   DevAssert(len <= sizeof(buf));
+--- a/openair2/GNB_APP/gnb_paramdef.h
++++ b/openair2/GNB_APP/gnb_paramdef.h
+@@ -101,6 +101,7 @@
+ #define GNB_CONFIG_STRING_CONFIG_REP                    "CSI_report_type"
+ #define GNB_CONFIG_STRING_1ST_ACTIVE_BWP                "first_active_bwp"
+ #define GNB_CONFIG_STRING_LIMIT_RSRP_REPORT             "max_num_RSRP_reported"
++#define GNB_CONFIG_STRING_SMTC_DURATION                  "smtc_duration"
+ 
+ #define GNB_CONFIG_HLP_STRING_ENABLE_SDAP               "set sdap-HeaderUL/DL present in RRC SDAP-Config (false = both absent)\n"
+ #define GNB_CONFIG_HLP_FORCE256QAMOFF                   "suppress activation of 256 QAM despite UE support"
+@@ -163,6 +164,7 @@
+ {GNB_CONFIG_STRING_CONFIG_REP, GNB_CONFIG_HLP_CONFIG_REP, 0,          .strptr=NULL, .defstrval="ssb_rsrp",        TYPE_STRING,    0},  \
+ {GNB_CONFIG_STRING_1ST_ACTIVE_BWP,               NULL,   0,            .iptr=NULL,  .defintval=0,                 TYPE_INT,       0},  \
+ {GNB_CONFIG_STRING_LIMIT_RSRP_REPORT,            NULL,   0,            .iptr=NULL,  .defintval=0,                 TYPE_INT,       0},  \
++{GNB_CONFIG_STRING_SMTC_DURATION,                 NULL,   0,            .iptr=NULL,  .defintval=1,                 TYPE_INT,       0},  \
+ }
+ // clang-format on
+ 
+@@ -207,10 +209,12 @@
+ #define GNB_CONFIG_REP_IDX              37
+ #define GNB_1ST_ACTIVE_BWP_IDX          38
+ #define GNB_LIMIT_RSRP_REPORT_IDX       39
++#define GNB_SMTC_DURATION_IDX           40
+ 
+ #define TRACKING_AREA_CODE_OKRANGE {0x0001,0xFFFD}
+ #define NUM_DL_HARQ_OKVALUES {2,4,6,8,10,12,16,32}
+ #define NUM_UL_HARQ_OKVALUES {16,32}
++#define SMTC_DURATION_OKVALUES {1,2,3,4,5}
+ 
+ #define GNBPARAMS_CHECK {                                         \
+   { .s5 = { NULL } },                                             \
+@@ -259,6 +263,7 @@
+              3 } }, \
+   { .s5 = { NULL } },                                             \
+   { .s5 = { NULL } },                                             \
++  { .s1 = { config_check_intval, SMTC_DURATION_OKVALUES, 5 } },   \
+ }
+ 
+ /*-------------------------------------------------------------------------------------------------------------------------------------------------*/
+--- a/openair2/LAYER2/NR_MAC_gNB/nr_radio_config.c
++++ b/openair2/LAYER2/NR_MAC_gNB/nr_radio_config.c
+@@ -2456,7 +2456,8 @@
+   return po;
+ }
+ 
+-NR_MeasurementTimingConfiguration_t *get_new_MeasurementTimingConfiguration(const NR_ServingCellConfigCommon_t *scc)
++NR_MeasurementTimingConfiguration_t *get_new_MeasurementTimingConfiguration(const NR_ServingCellConfigCommon_t *scc,
++                                                                            int smtc_duration)
+ {
+   NR_MeasurementTimingConfiguration_t *mtc = calloc(1, sizeof(*mtc));
+   AssertFatal(mtc != NULL, "out of memory\n");
+@@ -2478,7 +2479,15 @@
+   mt->frequencyAndTiming->ssbSubcarrierSpacing = *scc->ssbSubcarrierSpacing;
+ 
+   NR_SSB_MTC_t *ssb_mtc = &mt->frequencyAndTiming->ssb_MeasurementTimingConfiguration;
+-  ssb_mtc->duration = NR_SSB_MTC__duration_sf1;
++  const long durations[] = {
++    NR_SSB_MTC__duration_sf1,
++    NR_SSB_MTC__duration_sf2,
++    NR_SSB_MTC__duration_sf3,
++    NR_SSB_MTC__duration_sf4,
++    NR_SSB_MTC__duration_sf5,
++  };
++  AssertFatal(smtc_duration >= 1 && smtc_duration <= 5, "Invalid SMTC duration %d\n", smtc_duration);
++  ssb_mtc->duration = durations[smtc_duration - 1];
+   ssb_mtc->periodicityAndOffset = get_SSB_MTC_periodicityAndOffset(*scc->ssb_periodicityServingCell);
+ 
+   return mtc;
+--- a/openair2/LAYER2/NR_MAC_gNB/nr_radio_config.h
++++ b/openair2/LAYER2/NR_MAC_gNB/nr_radio_config.h
+@@ -62,7 +62,8 @@
+                                 int bwp_size,
+                                 bool do_TCI);
+ struct NR_MeasurementTimingConfiguration;
+-struct NR_MeasurementTimingConfiguration *get_new_MeasurementTimingConfiguration(const NR_ServingCellConfigCommon_t *scc);
++struct NR_MeasurementTimingConfiguration *get_new_MeasurementTimingConfiguration(const NR_ServingCellConfigCommon_t *scc,
++                                                                                  int smtc_duration);
+ int encode_MeasurementTimingConfiguration(const struct NR_MeasurementTimingConfiguration *mtc, uint8_t *buf, int buf_len);
+ void free_MeasurementTimingConfiguration(struct NR_MeasurementTimingConfiguration *mtc);
+ 

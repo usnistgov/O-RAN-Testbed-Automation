@@ -199,7 +199,7 @@ NR_SCS="15"
 GNB_NR_BW_MHZ="20"
 UE_RF_SRATE_HZ="23.04e6"
 #
-# NR_BAND="78" # For band 78 it is recommended to connect OCUDU with Duranta's 5G UE by changing "USE_DURANTA_UE=true" in the base directory run.sh and generate_configurations.sh
+# NR_BAND="78" # For band 78 it is recommended to use Duranta's 5G UE: https://github.com/usnistgov/O-RAN-Testbed-Automation/tree/main/Next_Generation_Node_B#duranta-ue-interoperability
 # NR_DL_ARFCN="632628"
 # NR_SSB_ARFCN="632256"
 # NR_NOF_PRB="51"

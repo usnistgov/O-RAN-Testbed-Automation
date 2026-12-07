@@ -28,91 +28,35 @@
 # damage to property. The software developed by NIST employees is not subject to
 # copyright protection within the United States.
 
-APTVARS="NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive"
-if ! command -v realpath &>/dev/null; then
-    echo "Package \"coreutils\" not found, installing..."
-    sudo env $APTVARS apt-get install -y coreutils
-fi
-
 SCRIPT_DIR=$(dirname "$(realpath "$0")")
 cd "$SCRIPT_DIR"
 
-# Ensure that the correct script is used
-if [ -f "options.yaml" ]; then
-    CORE_TO_USE=$(yq eval '.core_to_use' options.yaml)
-fi
+CORE_TO_USE=$(yq eval '.core_to_use // ""' options.yaml 2>/dev/null)
 if [[ "$CORE_TO_USE" == "null" || -z "$CORE_TO_USE" ]]; then
-    CORE_TO_USE="open5gs" # Default
+    CORE_TO_USE="open5gs"
 fi
-if [[ "$CORE_TO_USE" != "open5gs" && -z "$INTERMEDIATE_CHECK" ]]; then
-    cd Additional_Cores_5GDeploy || {
-        echo "Directory 'Additional_Cores_5GDeploy' not found. Please ensure that it exists in the script's directory."
-        exit 1
-    }
-    ./is_running.sh
-    cd "$SCRIPT_DIR"
-    export INTERMEDIATE_CHECK=1
-    if ! ./is_running.sh | grep -q ": RUNNING"; then
-        unset INTERMEDIATE_CHECK
-        exit 0
-    fi
-    unset INTERMEDIATE_CHECK
+if [[ "$CORE_TO_USE" != "open5gs" ]]; then
+    exec "$SCRIPT_DIR/Additional_Cores_5GDeploy/is_running.sh"
 fi
 
-check_service() {
-    local APP="$1"
-    local DISPLAY_NAME="$2"
-    local CONFIG_FILE="$3"
-    local SEARCH_PATTERN="open5gs-$APP"
-
-    if pgrep -af "$SEARCH_PATTERN" | grep -F -- "$CONFIG_FILE" >/dev/null; then
-        echo "$DISPLAY_NAME: RUNNING"
-    elif pgrep -af "$SEARCH_PATTERN" >/dev/null; then
-        echo "$DISPLAY_NAME: RUNNING"
-    else
-        echo "$DISPLAY_NAME: NOT_RUNNING"
-    fi
-}
-
-check_webui() {
-    local WEBUI_SERVER="$SCRIPT_DIR/open5gs/webui/server/index.js"
-    if pgrep -af "node" | grep -F -- "$WEBUI_SERVER" >/dev/null; then
-        echo "webui: RUNNING"
-    elif pgrep -af "node" | grep -F -- "/open5gs/webui/server/index.js" >/dev/null; then
-        echo "webui: RUNNING"
-    elif pgrep -af "open5gs-webui" >/dev/null; then
-        echo "webui: RUNNING"
-    elif pgrep -af "node server/index.js" >/dev/null; then
-        echo "webui: RUNNING"
-    elif command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet open5gs-webui 2>/dev/null; then
-        echo "webui: RUNNING"
-    # elif command -v ss >/dev/null 2>&1 && ss -ltn 2>/dev/null | awk '{print $4}' | grep -Eq '(^|:)9999$'; then
-    #     echo "webui: RUNNING"
-    else
-        echo "webui: NOT_RUNNING"
-    fi
-}
-
-INCLUDE_SEPP=$(yq eval '.include_sepp' options.yaml)
-
-# Latest components (see https://open5gs.org/open5gs/docs/guide/01-quickstart/#:~:text=Starting%20and%20Stopping%20Open5GS)
-APPS=("mmed" "sgwcd" "smfd" "amfd" "sgwud" "upfd" "hssd" "pcrfd" "nrfd" "scpd" "seppd" "ausfd" "udmd" "pcfd" "nssfd" "bsfd" "udrd" "webui")
-
-for APP in "${APPS[@]}"; do
-    if [ "$APP" == "seppd" ]; then
-        if [ "$INCLUDE_SEPP" == true ]; then
-            check_service "seppd" "seppd_1" "$SCRIPT_DIR/configs/sepp1.yaml"
-            check_service "seppd" "seppd_2" "$SCRIPT_DIR/configs/sepp2.yaml"
-        fi
-    elif [ "$APP" == "webui" ]; then
-        check_webui
-    else
-        check_service "$APP" "$APP" "$SCRIPT_DIR/configs/${APP%?}.yaml"
+PROCESS_NAMES=$(ps -eo comm=)
+PROCESS_ARGUMENTS=$(ps -eo args=)
+CORE_COMPONENTS=()
+for COMPONENT in mme sgwc smf amf sgwu upf hss pcrf nrf scp ausf udm pcf nssf bsf udr; do
+    if printf '%s\n' "$PROCESS_NAMES" | grep -qx "open5gs-${COMPONENT}d"; then
+        CORE_COMPONENTS+=("$COMPONENT")
     fi
 done
 
-# # Check if 5gdeploy is running
-# STATUS_5GDEPLOY=$(./Additional_Cores_5GDeploy/is_running.sh 2>/dev/null)
-# if echo "$STATUS_5GDEPLOY" | grep -q ": RUNNING"; then
-#     ./Additional_Cores_5GDeploy/is_running.sh
-# fi
+if printf '%s\n' "$PROCESS_NAMES" | grep -qx "open5gs-seppd"; then
+    CORE_COMPONENTS+=("sepp")
+fi
+if printf '%s\n' "$PROCESS_ARGUMENTS" | grep -Eq 'open5gs-webui|open5gs/webui/server/index.js|node server/index.js'; then
+    CORE_COMPONENTS+=("webui")
+fi
+
+if [ ${#CORE_COMPONENTS[@]} -gt 0 ]; then
+    echo "5G Core (Open5GS): RUNNING (${CORE_COMPONENTS[*]})"
+else
+    echo "5G Core (Open5GS): NOT_RUNNING"
+fi

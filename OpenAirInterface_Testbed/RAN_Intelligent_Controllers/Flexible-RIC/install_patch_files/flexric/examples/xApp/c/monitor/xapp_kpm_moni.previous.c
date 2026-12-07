@@ -136,7 +136,12 @@ void log_int_value(const char *name_str, const label_info_lst_t label_info, cons
   if (label_info.noLabel != NULL) {
     printf("%s = %d %s\n", name_str, meas_record.int_val, name_unit);
   } else if (label_info.distBinX != NULL && meas_record.int_val > 0) {
-    printf("%s[BinX=%d][BinY=%d][BinZ=%d] = %d %s\n", name_str, *label_info.distBinX, *label_info.distBinY, *label_info.distBinZ, meas_record.int_val, name_unit);
+    printf("%s[BinX=%d", name_str, *label_info.distBinX);
+    if (label_info.distBinY != NULL)
+      printf("][BinY=%d", *label_info.distBinY);
+    if (label_info.distBinZ != NULL)
+      printf("][BinZ=%d", *label_info.distBinZ);
+    printf("] = %d %s\n", meas_record.int_val, name_unit);
   }
 }
 
@@ -148,13 +153,22 @@ void log_real_value(const char *name_str, const label_info_lst_t label_info, con
   printf("%s = %.2f %s\n", name_str, meas_record.real_val, name_unit);
 }
 
+static
+void log_no_value(const char *name_str, const label_info_lst_t label_info, const meas_record_lst_t meas_record)
+{
+  // The E2 node reports the measurement as not available (noValue), e.g. OCUDU for DRB.RlcDelayUl
+  (void)label_info;
+  (void)meas_record;
+  printf("%s = no value\n", name_str);
+}
+
 typedef void (*log_meas_value)(const char *name_str, const label_info_lst_t label_info, const meas_record_lst_t meas_record);
 
 static
 log_meas_value get_meas_value[END_MEAS_VALUE] = {
     log_int_value,
     log_real_value,
-    NULL,
+    log_no_value,
 };
 
 static
@@ -234,11 +248,16 @@ void sm_cb_kpm(sm_ag_if_rd_t const* rd)
   kpm_ric_ind_hdr_format_1_t const* hdr_frm_1 = &ind->hdr.kpm_ric_ind_hdr_format_1;
 
   int64_t const now = time_now_us();
+#if defined KPM_V2_01 || defined KPM_V2_03
+  int64_t const start_us = (int64_t)hdr_frm_1->collectStartTime * 1000000; // whole seconds in v2
+#else
+  int64_t const start_us = hdr_frm_1->collectStartTime;
+#endif
   static int counter = 1;
   {
     lock_guard(&mtx);
 
-    printf("\n%7d KPM ind_msg latency = %ld [μs]\n", counter, now - hdr_frm_1->collectStartTime); // xApp <-> E2 Node
+    printf("\n%7d KPM ind_msg latency = %ld [μs]\n", counter, now - start_us); // xApp <-> E2 Node
 
     if (ind->msg.type == FORMAT_1_INDICATION_MESSAGE) {
       log_kpm_measurements(&ind->msg.frm_1);
@@ -360,8 +379,10 @@ kpm_act_def_t fill_report_style_4(ric_report_style_item_t const* report_item)
   return act_def;
 }
 
+/* Builds a label with distBinX set, and distBinY/distBinZ set only if the
+ * corresponding pointer is non-NULL - i.e. only X, X and Y, or all three. */
 static
-label_info_lst_t fill_distribution_bin_label(const uint32_t x, const uint32_t y, const uint32_t z)
+label_info_lst_t fill_distribution_bin_label(const uint32_t x, const uint32_t* y, const uint32_t* z)
 {
   label_info_lst_t label_item = {0};
 
@@ -369,13 +390,17 @@ label_info_lst_t fill_distribution_bin_label(const uint32_t x, const uint32_t y,
   assert(label_item.distBinX != NULL);
   *label_item.distBinX = x;
 
-  label_item.distBinY = calloc(1, sizeof(uint32_t));
-  assert(label_item.distBinY != NULL);
-  *label_item.distBinY = y;
+  if (y != NULL) {
+    label_item.distBinY = calloc(1, sizeof(uint32_t));
+    assert(label_item.distBinY != NULL);
+    *label_item.distBinY = *y;
+  }
 
-  label_item.distBinZ = calloc(1, sizeof(uint32_t));
-  assert(label_item.distBinZ != NULL);
-  *label_item.distBinZ = z;
+  if (z != NULL) {
+    label_item.distBinZ = calloc(1, sizeof(uint32_t));
+    assert(label_item.distBinZ != NULL);
+    *label_item.distBinZ = *z;
+  }
 
   return label_item;
 }
@@ -408,10 +433,34 @@ kpm_act_def_t fill_report_style_1(ric_report_style_item_t const* report_item)
       for (uint32_t x = 1; x <= 8; x++) {
         for (uint32_t y = 1; y <= 3; y++) {
           for(uint32_t z = 0; z <= 31; z++) {
-            meas_item->label_info_lst[idx++] = fill_distribution_bin_label(x, y, z);
+            meas_item->label_info_lst[idx++] = fill_distribution_bin_label(x, &y, &z);
           }
         }
       }
+    } else if (cmp_str_ba("CARR.PUSCHMCSDist", meas_item->meas_type.name) == 0) {
+      /// 1-8 RI, 0-3 MCS table (0, 1, 3 valid), 0-31 MCS value
+      meas_item->label_info_lst_len = 8 * 4 * 32;
+      meas_item->label_info_lst = ecalloc(meas_item->label_info_lst_len, sizeof(label_info_lst_t));
+      size_t idx = 0;
+      for (uint32_t x = 1; x <= 8; x++) {
+        for (uint32_t y = 0; y <= 3; y++) {
+          for(uint32_t z = 0; z <= 31; z++) {
+            meas_item->label_info_lst[idx++] = fill_distribution_bin_label(x, &y, &z);
+          }
+        }
+      }
+    } else if (cmp_str_ba("L1M.SS-RSRP", meas_item->meas_type.name) == 0) {
+      /// 0-127 SS-RSRP report level, TS 38.133; summed across all SSBs (ssbIndex omitted)
+      meas_item->label_info_lst_len = 128;
+      meas_item->label_info_lst = ecalloc(meas_item->label_info_lst_len, sizeof(label_info_lst_t));
+      for (uint32_t x = 0; x <= 127; x++)
+        meas_item->label_info_lst[x] = fill_distribution_bin_label(x, NULL, NULL);
+    } else if (cmp_str_ba("MR.NRScSSSINR", meas_item->meas_type.name) == 0) {
+      /// 0-127 SS-SINR report level, TS 38.133 Table 10.1.16.1-1
+      meas_item->label_info_lst_len = 128;
+      meas_item->label_info_lst = ecalloc(meas_item->label_info_lst_len, sizeof(label_info_lst_t));
+      for (uint32_t x = 0; x <= 127; x++)
+        meas_item->label_info_lst[x] = fill_distribution_bin_label(x, NULL, NULL);
     } else {
       meas_item->label_info_lst_len = 1;
       meas_item->label_info_lst = ecalloc(meas_item->label_info_lst_len, sizeof(label_info_lst_t));
@@ -533,6 +582,12 @@ int main(int argc, char* argv[])
     assert(hndl[i] != NULL);
     for (size_t j = 0; j < sz_report_styles; j++) {
       ric_report_style_item_t *report_item = &n->rf[idx].defn.kpm.ric_report_style_list[j];
+      const ric_service_report_e style = report_item->report_style_type;
+      assert(style < END_RIC_SERVICE_REPORT && "Unknown E2SM-KPM REPORT style");
+      if (get_kpm_act_def[style] == NULL) {
+        printf("[xApp]: Skipping undesired E2SM-KPM REPORT style %d\n", style + 1);
+        continue;
+      }
       // Generate KPM SUBSCRIPTION message
       kpm_sub_data_t kpm_sub = gen_kpm_subs(&n->rf[idx].defn.kpm, report_item);
 

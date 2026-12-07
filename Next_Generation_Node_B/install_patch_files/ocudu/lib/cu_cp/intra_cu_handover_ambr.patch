@@ -1,0 +1,14 @@
+diff --git a/lib/cu_cp/routines/mobility/intra_cu_handover_routine.cpp b/lib/cu_cp/routines/mobility/intra_cu_handover_routine.cpp
+index cb1b32137a..d922161eb3 100644
+--- a/lib/cu_cp/routines/mobility/intra_cu_handover_routine.cpp
++++ b/lib/cu_cp/routines/mobility/intra_cu_handover_routine.cpp
+@@ -149,6 +149,9 @@ void intra_cu_handover_routine::operator()(coro_context<async_task<cu_cp_intra_c
+     }
+     target_ue_context_setup_request.cu_to_du_rrc_info.meas_cfg = source_ue->get_rrc_ue()->get_packed_meas_config();
+     target_ue_context_setup_request.serving_cell_mo            = source_ue->get_rrc_ue()->get_serving_cell_mo();
++    if (!target_ue_context_setup_request.drbs_to_be_setup_list.empty()) {
++      target_ue_context_setup_request.gnb_du_ue_ambr_ul = source_ue->get_ue_ambr().ul;
++    }
+
+     if (not is_cho_preparation) {
+       // Notify mobility manager about requested handover preparation.

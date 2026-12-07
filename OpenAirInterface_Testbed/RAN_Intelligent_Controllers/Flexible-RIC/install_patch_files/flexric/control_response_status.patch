@@ -1,0 +1,121 @@
+--- a/src/xApp/e42_xapp.h
++++ b/src/xApp/e42_xapp.h
+@@ -63,6 +63,7 @@
+ 
+   // Syncronization primitives
+    sync_ui_t sync;
++   atomic_bool control_success;
+ 
+   // Active Procedures. 
+   // It provides a monotonically increasing RIC request ID
+--- a/src/xApp/e42_xapp.c
++++ b/src/xApp/e42_xapp.c
+@@ -421,6 +421,8 @@
+   // Generate and registry the ric_req_id
+   ric_gen_id_t ric_id = generate_ric_gen_id(xapp, RIC_SUBSCRIPTION_PROCEDURE_ACTIVE , rf_id, id, cb);
+ 
++  reset_sync_ui(&xapp->sync);
++
+   // Send message 
+   send_subscription_request(xapp, id, ric_id, data);
+ 
+@@ -464,6 +466,7 @@
+     exit(-1);
+   }
+ 
++  reset_sync_ui(&xapp->sync);
+   // Send message
+   send_ric_subscription_delete(xapp, ans.val.id);
+ 
+@@ -513,6 +516,8 @@
+   // Generate and registry the ric_req_id
+   ric_gen_id_t ric_id = generate_ric_gen_id(xapp, RIC_CONTROL_PROCEDURE_ACTIVE, ran_func_id, id, NULL);
+ 
++  reset_sync_ui(&xapp->sync);
++  xapp->control_success = false;
+   // Send the message
+   send_control_request(xapp, id, ric_id, ctrl_msg);  
+ 
+@@ -525,7 +530,7 @@
+   // Remove the active procedure, control request  
+   rm_act_proc(&xapp->act_proc, ric_id.ric_req_id ); 
+  
+-  sm_ans_xapp_t const ans = {.success = true};
++  sm_ans_xapp_t const ans = {.success = xapp->control_success};
+   return ans;
+ }
+ 
+--- a/src/xApp/sync_ui.h
++++ b/src/xApp/sync_ui.h
+@@ -23,6 +23,7 @@
+ void free_sync_ui(sync_ui_t* s);
+ 
+ void cond_wait_sync_ui(sync_ui_t* s, uint32_t ms);
++void reset_sync_ui(sync_ui_t* s);
+ 
+ void signal_sync_ui(sync_ui_t* s); 
+ 
+--- a/src/xApp/sync_ui.c
++++ b/src/xApp/sync_ui.c
+@@ -51,8 +51,6 @@
+ 
+   pthread_mutex_lock(&s->mtx_sync);
+ 
+-  s->flag_sync = false;
+-  s->msg_ack = false;
+   struct timespec ts = {0};
+   int rc = clock_gettime(CLOCK_REALTIME, &ts);
+   assert(rc == 0);
+@@ -70,6 +68,15 @@
+   assert(s->msg_ack == true && "No response to subscription from the RIC received\n" );
+ }
+ 
++void reset_sync_ui(sync_ui_t* s)
++{
++  assert(s != NULL);
++
++  lock_guard(&s->mtx_sync);
++  s->flag_sync = false;
++  s->msg_ack = false;
++}
++
+ void signal_sync_ui(sync_ui_t* s)
+ {
+   assert(s != NULL);
+--- a/src/xApp/msg_handler_xapp.c
++++ b/src/xApp/msg_handler_xapp.c
+@@ -275,6 +275,7 @@
+   assert(rv.ok == true && "ric_req_id not registered in the registry");
+ 
+   printf("[xApp]: CONTROL ACK rx\n");
++  xapp->control_success = true;
+ 
+   // A pending event is created along with a timer of 5000 ms,
+   // after which an event will be generated
+@@ -305,6 +306,7 @@
+   assert(rv.ok == true && "ric_req_id not registered in the registry");
+ 
+   printf("[xApp]: CONTROL FAILURE rx\n");
++  xapp->control_success = false;
+ 
+   // A pending event is created along with a timer of 5000 ms,
+   // after which an event will be generated
+@@ -586,15 +588,14 @@
+   byte_array_t ba_msg = e2ap_enc_e42_control_request_xapp(&xapp->ap,(  e42_ric_control_request_t* ) cr);
+   defer({ free_byte_array(ba_msg) ;}; );
+ 
+-  e2ap_send_bytes_xapp(&xapp->ep, ba_msg);
+-
+-  printf("[xApp]: CONTROL-REQUEST tx \n");
+-
+   pending_event_xapp_t ev = {.ev = E42_RIC_CONTROL_REQUEST_PENDING_EVENT,
+     .id = cr->ctrl_req.ric_id,
+     .wait_ms = 10000};
+   add_pending_event_xapp(xapp, &ev);
+ 
++  e2ap_send_bytes_xapp(&xapp->ep, ba_msg);
++
++  printf("[xApp]: CONTROL-REQUEST tx \n");
+ 
+   e2ap_msg_t ans = {.type = NONE_E2_MSG_TYPE};
+   return ans;

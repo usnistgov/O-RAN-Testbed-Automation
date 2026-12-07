@@ -30,6 +30,7 @@
 
 # This script updates the commit hash for each repository in the JSON file. It respects the first field in each repository's entry, which is the branch name. If the branch name is "", it fetches the default branch's latest commit hash instead.
 
+# Exit immediately if a command fails
 set -e
 
 # Modifies the needrestart configuration to suppress interactive prompts
@@ -105,7 +106,16 @@ FORMATTED_JSON_CONTENTS=$(echo "$JSON_CONTENTS" | sed -e ':a' -e 'N' -e '$!ba' -
 FORMATTED_JSON_CONTENTS=$(echo "$FORMATTED_JSON_CONTENTS" | sed -e ':a' -e 'N' -e '$!ba' -e 's/,\n    /, /g')
 FORMATTED_JSON_CONTENTS=$(echo "$FORMATTED_JSON_CONTENTS" | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n  ]/]/g')
 
+echo "$FORMATTED_JSON_CONTENTS" >"$JSON_FILE"
+
 ./Additional_Scripts/generate_download_dependency_repositories.bat.sh
 
-echo "$FORMATTED_JSON_CONTENTS" >"$JSON_FILE"
 echo "Successfully updated commit hashes."
+
+echo
+echo "Updating Non-RT RIC commit hashes..."
+./RAN_Intelligent_Controllers/Non-Real-Time-RIC/additional_scripts/update_commit_hashes.sh
+
+echo
+echo "Updating OpenAirInterface_Testbed commit hashes..."
+./OpenAirInterface_Testbed/Additional_Scripts/update_commit_hashes.sh

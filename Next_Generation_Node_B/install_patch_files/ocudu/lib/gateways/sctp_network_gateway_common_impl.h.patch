@@ -1,0 +1,16 @@
+diff --git a/lib/gateways/sctp_network_gateway_common_impl.h b/lib/gateways/sctp_network_gateway_common_impl.h
+index 63f2e049b8..9e20204d3e 100644
+--- a/lib/gateways/sctp_network_gateway_common_impl.h
++++ b/lib/gateways/sctp_network_gateway_common_impl.h
+@@ -105,9 +105,11 @@ struct fmt::formatter<sctp_sn_type> : fmt::formatter<std::string_view> {
+       case SCTP_STREAM_CHANGE_EVENT:
+         name = "SCTP_STREAM_CHANGE_EVENT";
+         break;
++#ifdef SCTP_SEND_FAILED_EVENT
+       case SCTP_SEND_FAILED_EVENT:
+         name = "SCTP_SEND_FAILED_EVENT";
+         break;
++#endif
+     }
+     return fmt::formatter<std::string_view>::format(name, ctx);
+   }

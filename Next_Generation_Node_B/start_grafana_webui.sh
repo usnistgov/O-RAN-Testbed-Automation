@@ -42,6 +42,12 @@ cd "$SCRIPT_DIR"
 
 echo "Starting Grafana WebUI setup..."
 
+if ! sudo docker info >/dev/null 2>&1; then
+    echo "WARNING: Docker is not available. Skipping the Grafana WebUI." >&2
+    echo "Please run $SCRIPT_DIR/install_scripts/install_docker.sh and try again." >&2
+    exit 0
+fi
+
 COMPOSE_FILE="ocudu/docker/docker-compose.ui.yml"
 OVERRIDE_FILE="ocudu/docker/docker-compose.override.yml"
 
@@ -63,24 +69,20 @@ if [ -f "$ENV_FILE" ]; then
     fi
 fi
 
-# If docker is not installed
-if ! command -v docker &>/dev/null; then
-    ./install_scripts/install_docker.sh
-fi
-
 if ! command -v lazydocker &>/dev/null; then
     ./install_scripts/install_lazydocker.sh
 fi
 
 echo "Checking for docker compose..."
 DOCKER_COMPOSE_CMD=""
-if docker compose version &>/dev/null; then
+if sudo docker compose version &>/dev/null; then
     DOCKER_COMPOSE_CMD="docker compose"
-elif command -v docker-compose &>/dev/null; then
+elif sudo docker-compose version &>/dev/null; then
     DOCKER_COMPOSE_CMD="docker-compose"
 else
-    echo "ERROR: Docker compose not found. Please install Docker Compose V2."
-    exit 1
+    echo "WARNING: Docker Compose is not available. Skipping the Grafana WebUI." >&2
+    echo "Please run $SCRIPT_DIR/install_scripts/install_docker.sh and try again." >&2
+    exit 0
 fi
 
 echo "Starting Grafana container..."

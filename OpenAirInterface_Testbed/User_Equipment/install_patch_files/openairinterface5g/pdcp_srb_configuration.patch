@@ -1,0 +1,117 @@
+diff --git a/openair2/GNB_APP/gnb_config.c b/openair2/GNB_APP/gnb_config.c
+index c494db6..22e97c5 100644
+--- a/openair2/GNB_APP/gnb_config.c
++++ b/openair2/GNB_APP/gnb_config.c
+@@ -1300,6 +1300,12 @@ static void config_pdcp(configmodule_interface_t *cfg, nr_pdcp_configuration_t *
+   AssertFatal(ret >= 0, "problem reading NR PDCP configuration from configuration file\n");
+   pdcp_config->max_count = *gpd(pdcp_global_params, sizeofArray(pdcp_global_params), CONFIG_NR_PDCP_MAX_COUNT)->uptr;
+ 
++  /* SRB configuration */
++  paramdef_t srb_params[] = NR_PDCP_SRB_GLOBALPARAMS_DESC;
++  ret = config_get(cfg, srb_params, sizeofArray(srb_params), CONFIG_STRING_NR_PDCP_SRB);
++  AssertFatal(ret >= 0, "problem reading NR PDCP SRB configuration from configuration file\n");
++  pdcp_config->srb.t_reordering = config_get_processedint(cfg, &srb_params[CONFIG_NR_PDCP_SRB_T_REORDERING_IDX]);
++
+   /* DRB configuration */
+   paramdef_t pdcp_params[] = NR_PDCP_DRB_GLOBALPARAMS_DESC;
+   ret = config_get(cfg, pdcp_params, sizeofArray(pdcp_params), CONFIG_STRING_NR_PDCP_DRB);
+diff --git a/openair2/GNB_APP/gnb_paramdef.h b/openair2/GNB_APP/gnb_paramdef.h
+index c5a8ed0..106311f 100644
+--- a/openair2/GNB_APP/gnb_paramdef.h
++++ b/openair2/GNB_APP/gnb_paramdef.h
+@@ -1055,6 +1055,22 @@ typedef enum {
+       TYPE_UINT32, 0 } \
+ }
+ 
++/*----------------------------------------------------------------------*/
++/* nr pdcp srb configuration                                            */
++/*----------------------------------------------------------------------*/
++#define CONFIG_STRING_NR_PDCP_SRB "pdcp.srb"
++#define CONFIG_NR_PDCP_SRB_T_REORDERING_IDX 0
++
++#define NR_PDCP_SRB_GLOBALPARAMS_DESC { \
++    { .optname = CONFIG_NR_PDCP_T_REORDERING, \
++      .defstrval = "infinity", \
++      .helpstr = "SRB reordering timer", .paramflags = 0, .strptr = NULL, .type = TYPE_STRING, .numelt = 0, \
++      .chkPptr = &(checkedparam_t){ .s3a = { .f3a = config_checkstr_assign_integer, \
++          .okstrval = { VALUES_NR_PDCP_T_REORDERING_STR }, \
++          .setintval = { VALUES_NR_PDCP_T_REORDERING }, \
++          .num_okstrval = SIZEOF_NR_PDCP_T_REORDERING }}} \
++}
++
+ /*----------------------------------------------------------------------*/
+ /* nr pdcp drb configuration                                            */
+ /*----------------------------------------------------------------------*/
+diff --git a/openair2/LAYER2/nr_pdcp/nr_pdcp_configuration.h b/openair2/LAYER2/nr_pdcp/nr_pdcp_configuration.h
+index 6b95eb2..b4e48fb 100644
+--- a/openair2/LAYER2/nr_pdcp/nr_pdcp_configuration.h
++++ b/openair2/LAYER2/nr_pdcp/nr_pdcp_configuration.h
+@@ -52,6 +52,9 @@
+ /* configuration of NR PDCP, coming from configuration file */
+ typedef struct {
+   uint32_t max_count;       /* value after which PDCP signals RRC (or E1AP) about COUNT being close to exhaustion */
++  struct {
++    int t_reordering;
++  } srb;
+   struct {
+     int sn_size;
+     int t_reordering;
+diff --git a/openair2/RRC/NR/nr_rrc_defs.h b/openair2/RRC/NR/nr_rrc_defs.h
+index f52bd02..50138bc 100644
+--- a/openair2/RRC/NR/nr_rrc_defs.h
++++ b/openair2/RRC/NR/nr_rrc_defs.h
+@@ -196,6 +196,7 @@ typedef struct gNB_RRC_UE_s {
+   time_t last_seen; // last time this UE has been accessed
+ 
+   NR_SRB_INFO_TABLE_ENTRY Srb[NR_NUM_SRB];
++  int srb_t_reordering;
+   NR_MeasConfig_t                   *measConfig;
+   nr_handover_context_t *ho_context;
+   NR_MeasResults_t                  *measResults;
+diff --git a/openair2/RRC/NR/rrc_gNB.c b/openair2/RRC/NR/rrc_gNB.c
+index d8041cb..5a51fd3 100644
+--- a/openair2/RRC/NR/rrc_gNB.c
++++ b/openair2/RRC/NR/rrc_gNB.c
+@@ -49,6 +49,8 @@
+ #include "intertask_interface.h"
+ #include "linear_alloc.h"
+ #include "ngap_messages_types.h"
++#include "LAYER2/nr_pdcp/nr_pdcp_entity.h"
++#include "LAYER2/nr_pdcp/nr_pdcp_asn1_utils.h"
+ #include "LAYER2/nr_pdcp/nr_pdcp_oai_api.h"
+ #include "nr_rrc_defs.h"
+ #include "oai_asn1.h"
+@@ -491,6 +493,10 @@ NR_SRB_ToAddModList_t *createSRBlist(gNB_RRC_UE_t *ue, uint8_t reestablish)
+     if (ue->Srb[i].Active) {
+       asn1cSequenceAdd(list->list, NR_SRB_ToAddMod_t, srb);
+       srb->srb_Identity = i;
++      if (ue->srb_t_reordering >= 0) {
++        asn1cCalloc(srb->pdcp_Config, pdcp_config);
++        asn1cCallocOne(pdcp_config->t_Reordering, encode_t_reordering(ue->srb_t_reordering));
++      }
+       /* Based on the bitmap, set reestablishPDCP for SRB1 and SRB2 */
+       if ((i == SRB1 || i == SRB2) && (reestablish & (1 << i))) {
+         asn1cCallocOne(srb->reestablishPDCP, NR_SRB_ToAddMod__reestablishPDCP_true);
+@@ -591,6 +597,10 @@ void activate_srb(gNB_RRC_UE_t *UE, int srb_id)
+   NR_SRB_ToAddModList_t *list = CALLOC(sizeof(*list), 1);
+   asn1cSequenceAdd(list->list, NR_SRB_ToAddMod_t, srb);
+   srb->srb_Identity = srb_id;
++  if (UE->srb_t_reordering >= 0) {
++    asn1cCalloc(srb->pdcp_Config, pdcp_config);
++    asn1cCallocOne(pdcp_config->t_Reordering, encode_t_reordering(UE->srb_t_reordering));
++  }
+ 
+   if (srb_id == 1) {
+     nr_pdcp_entity_security_keys_and_algos_t null_security_parameters = {0};
+diff --git a/openair2/RRC/NR/rrc_gNB_UE_context.c b/openair2/RRC/NR/rrc_gNB_UE_context.c
+index 2154821..648eeb4 100644
+--- a/openair2/RRC/NR/rrc_gNB_UE_context.c
++++ b/openair2/RRC/NR/rrc_gNB_UE_context.c
+@@ -64,6 +64,7 @@ static rrc_gNB_ue_context_t *rrc_gNB_allocate_new_ue_context(gNB_RRC_INST *rrc_i
+ 
+   new_p->ue_context.rrc_ue_id = uid + 1;
+   new_p->ue_context.ue_identity_index = UINT16_MAX;
++  new_p->ue_context.srb_t_reordering = rrc_instance_pP->pdcp_config.srb.t_reordering;
+   rrc_gNB_ue_context_update_time(new_p);
+   LOG_D(NR_RRC, "Returning new RRC UE context RRC ue id: %d\n", new_p->ue_context.rrc_ue_id);
+   return(new_p);

@@ -28,6 +28,7 @@
 # damage to property. The software developed by NIST employees is not subject to
 # copyright protection within the United States.
 
+# Exit immediately if a command fails
 set -e
 
 CURRENT_DIR=$(pwd)
@@ -37,7 +38,7 @@ cd "$PARENT_DIR"
 
 GNB_DU_ID=1 #3584 # 0xe00
 NETCONF_ADDRESS=0.0.0.0
-NETCONF_PORT=11830
+NETCONF_PORT=830
 SFTP_PORT=11221
 TELNET_PORT=9099
 VES_ENDPOINT=https://127.0.0.1:8443/eventListener/v7
@@ -52,15 +53,7 @@ if [ ! -d "o1-adapter" ]; then
     ./install_scripts/git_clone.sh https://gitlab.eurecom.fr/oai/o1-adapter.git o1-adapter --https
 fi
 
-if grep -q -- "-p 11221:21 adapter-gnb" o1-adapter/start-adapter.sh; then
-    echo "Patching o1-adapter/start-adapter.sh to use host networking for telnet server access..."
-    sed -i.bak "s/-p 11221:21 adapter-gnb/-p 11221:21 --network=host adapter-gnb/g" o1-adapter/start-adapter.sh
-fi
-
-# If docker is not installed
-if ! command -v docker &>/dev/null; then
-    ./install_scripts/install_docker.sh
-fi
+./install_scripts/install_docker.sh
 
 if ! command -v lazydocker &>/dev/null; then
     ./install_scripts/install_lazydocker.sh
@@ -99,7 +92,7 @@ if ! command -v jq >/dev/null 2>&1; then
     sudo env $APTVARS apt-get install -y jq
 fi
 
-# Configure the o1 adapter
+# Configure the O1 adapter
 CONFIG_PATH="$PARENT_DIR/o1-adapter/docker/config/config.json"
 if [ ! -f "$CONFIG_PATH" ]; then
     echo "Could not find $CONFIG_PATH, aborting."
@@ -109,7 +102,7 @@ fi
 # Update the IP addresses
 TEMP_CONF="o1-adapter-config.tmp.json"
 jq --arg ip "$NETCONF_ADDRESS" '.network.host = $ip' "$CONFIG_PATH" >"$TEMP_CONF" && mv "$TEMP_CONF" "$CONFIG_PATH"
-jq --arg ip "$NETCONF_ADDRESS" '.telnet.host = $ip' "$CONFIG_PATH" >"$TEMP_CONF" && mv "$TEMP_CONF" "$CONFIG_PATH"
+jq '.telnet.host = "127.0.0.1"' "$CONFIG_PATH" >"$TEMP_CONF" && mv "$TEMP_CONF" "$CONFIG_PATH"
 
 # Update the gNB DU ID
 jq --argjson id "$GNB_DU_ID" '.info["gnb-du-id"] = $id' "$CONFIG_PATH" >"$TEMP_CONF" && mv "$TEMP_CONF" "$CONFIG_PATH"
@@ -130,8 +123,9 @@ jq --arg url "$VES_ENDPOINT" '.ves.url = $url' "$CONFIG_PATH" >"$TEMP_CONF" && m
 # ln -s "$CONFIG_PATH" o1-adapter-config.json
 # cd ..
 
-# Build the o1 adapter
+# Build the O1 adapter
 cd o1-adapter
-./build-adapter.sh --adapter --no-cache
+# ./build-adapter.sh --adapter --no-cache
+docker build --network=host --no-cache --target adapter-gnb --tag adapter-gnb:latest --file docker/Dockerfile.adapter . --progress=plain
 
 echo "Successfully built O1 Adapter."

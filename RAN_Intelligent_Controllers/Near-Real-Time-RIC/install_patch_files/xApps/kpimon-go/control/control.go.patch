@@ -1,5 +1,5 @@
 diff --git a/control/control.go b/control/control.go
-index 92b2098..60b5c53 100644
+index 92b2098..d34a3aa 100644
 --- a/control/control.go
 +++ b/control/control.go
 @@ -15,9 +15,10 @@ import (
@@ -34,7 +34,7 @@ index 92b2098..60b5c53 100644
  	return Control{
  		make(chan *xapp.RMRParams),
 -		influxdb2.NewClient("http://ricplt-influxdb.ricplt:8086", "client"),
-+		influxdb2.NewClient("http://r4-influxdb-influxdb2.ricplt:80", "T90bCOitnqyqxsSURY4YBq7POQtKTjBGQ1BLzyODmy1A4pWg1SBB2EeFtyXrBWYm-2i17Hkqre1qoyyWOC8Z1Q=="),
++		influxdb2.NewClient("http://r4-influxdb-influxdb2.ricplt:80", ""),
  	}
  }
  func create_db() {
@@ -45,17 +45,15 @@ index 92b2098..60b5c53 100644
  	if err != nil {
  		xapp.Logger.Error("Create database failed!")
  	}
-@@ -97,8 +101,8 @@ func (c Control) getEnbList() ([]*xapp.RNIBNbIdentity, error) {
+@@ -97,7 +101,7 @@ func (c Control) getEnbList() ([]*xapp.RNIBNbIdentity, error) {
  	for _, enb := range enbs {
  		connected_enb_names = append(connected_enb_names, enb.InventoryName)
  	}
 -	xapp.Logger.Info("List for connected eNBs: [%s]", strings.Join(connected_enb_names, ", "))
--	
 +	xapp.Logger.Debug("List for connected eNBs: [%s]", strings.Join(connected_enb_names, ", "))
-+
+ 	
  	return enbs, nil
  }
- 
 @@ -114,7 +118,7 @@ func (c *Control) getGnbList() ([]*xapp.RNIBNbIdentity, error) {
  	for _, gnb := range gnbs {
  		connected_gnb_names = append(connected_gnb_names, gnb.InventoryName)
@@ -136,24 +134,6 @@ index 92b2098..60b5c53 100644
  		var tmpUeKpi []string
  		for _, ele := range UeKpi {
  			if ele != "" {
-@@ -880,7 +899,7 @@ func (c *Control) handleIndication(params *xapp.RMRParams) (err error) {
- 
- // func (c *Control) writeUeMetrics_db(ueMetrics UeMetricsEntry) {
- // 	//Write metric to InfluxDB using API
--// 	writeAPI := c.client.WriteAPIBlocking("my-org", "kpimon")
-+// 	writeAPI := c.client.WriteAPIBlocking("influxdata", "kpimon")
- // 	ueMetricsJSON, err := json.Marshal(ueMetrics)
- // 	if err != nil {
- // 		xapp.Logger.Error("Marshal UE Metrics failed!")
-@@ -893,7 +912,7 @@ func (c *Control) handleIndication(params *xapp.RMRParams) (err error) {
- // }
- 
- // func (c *Control) writeCellMetrics_db(cellMetrics CellMetricsEntry) {
--// 	writeAPI := c.client.WriteAPIBlocking("my-org", "kpimon")
-+// 	writeAPI := c.client.WriteAPIBlocking("influxdata", "kpimon")
- // 	cellMetricsJSON, er := json.Marshal(cellMetrics)
- // 	if er != nil {
- // 		xapp.Logger.Error("Marshal Cell Metrics failed!")
 @@ -945,7 +964,7 @@ func (c *Control) handleIndication(params *xapp.RMRParams) (err error) {
  	}
  */

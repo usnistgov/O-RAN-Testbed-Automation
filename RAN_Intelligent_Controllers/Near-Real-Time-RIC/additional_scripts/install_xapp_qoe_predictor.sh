@@ -41,10 +41,6 @@ SCRIPT_DIR=$(dirname "$(realpath "$0")")
 PARENT_DIR=$(dirname "$SCRIPT_DIR")
 cd "$PARENT_DIR"
 
-# Run a sudo command every minute to ensure script execution without user interaction
-./install_scripts/start_sudo_refresh.sh
-trap './install_scripts/stop_sudo_refresh.sh 2>/dev/null || true' EXIT
-
 if ! kubectl get pods -n ricplt | grep r4-influxdb-influxdb2 &>/dev/null; then
     echo "The InfluxDB pod is not running, installing it..."
     ./install_scripts/install_influxdb_pod.sh
@@ -78,6 +74,10 @@ if [ ! -f "$INFLUXDB_TOKEN_PATH" ]; then
 fi
 INFLUXDB_TOKEN=$(jq -r '.token' "$INFLUXDB_TOKEN_PATH")
 
+if ! git apply --reverse --check "$PARENT_DIR/install_patch_files/xApps/qp/Dockerfile.patch" 2>/dev/null; then
+    git apply --verbose "$PARENT_DIR/install_patch_files/xApps/qp/Dockerfile.patch"
+fi
+
 git restore src/qp_config.ini
 if [ -f "src/qp_config.ini" ] && [ ! -f "src/qp_config.previous.ini" ]; then
     echo "Patching src/qp_config.ini..."
@@ -110,17 +110,9 @@ if [ -f "src/database.py" ] && [ ! -f "src/database.previous.py" ]; then
 fi
 git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/qp/src/database.py.patch"
 
-if ! grep -q "COPY insert.py /src/insert.py" Dockerfile; then
-    echo "Patching Dockerfile to include the sample data loader..."
-    if [ -f "Dockerfile" ] && [ ! -f "Dockerfile.previous" ]; then
-        cp Dockerfile Dockerfile.previous
-    fi
-    sed -i '/COPY src\/ \/src/a COPY insert.py /src/insert.py' Dockerfile
-fi
-
 # Set the token in src/qp_config.ini
 if grep -q "token *= *.*" src/qp_config.ini; then
-    echo "Patching src/qp_config.ini to change 'token = $INFLUXDB_TOKEN'..."
+    echo "Setting the InfluxDB token in src/qp_config.ini..."
     sed -i "s/token *= *.*$/token = $INFLUXDB_TOKEN/g" src/qp_config.ini
 else
     echo "Could not find 'token = *' in src/qp_config.ini"
@@ -143,7 +135,9 @@ cp xapp-descriptor/config.json "$FILE"
 # Modify the required fields using jq and overwrite the original file
 jq '.containers[0].image.tag = "latest" |
     .containers[0].image.registry = "127.0.0.1:80" |
-    .containers[0].image.name = "qp"' "$FILE" >tmp.$$.json && mv tmp.$$.json "$FILE"
+    .containers[0].image.name = "qp" |
+    .name = .xapp_name |
+    .messaging.ports += [{"name":"http","container":"qp","port":8080,"description":"http service"}]' "$FILE" >tmp.$$.json && mv tmp.$$.json "$FILE"
 
 # Create the default schema.json if it doesn't exist
 if [ ! -f "xapp-descriptor/schema.json" ]; then
@@ -181,18 +175,31 @@ if [ -z "$FIXED_DOCKER_PERMS" ]; then
     fi
 fi
 
+# Run a sudo command every minute to ensure script execution without user interaction
+"$PARENT_DIR/install_scripts/start_sudo_refresh.sh"
+trap '"$PARENT_DIR/install_scripts/stop_sudo_refresh.sh" 2>/dev/null || true' EXIT
+
+BUILD_ARGS=()
+IMPORT_ARGS=()
+case "$(uname -m)" in
+aarch64 | arm64)
+    "$PARENT_DIR/install_scripts/ensure_amd64_emulation.sh"
+    BUILD_ARGS=(--platform linux/amd64)
+    IMPORT_ARGS=(--platform linux/amd64)
+    ;;
+esac
+
 QP_NEWER_FILE=$([ -f qp.tar ] && find Dockerfile setup.py insert.py src -type f -newer qp.tar -print -quit || true)
 if [ ! -f qp.tar ] || [ -n "$QP_NEWER_FILE" ]; then
-    docker build --network host -t 127.0.0.1:80/qp:latest .
+    docker build "${BUILD_ARGS[@]}" --network host -t 127.0.0.1:80/qp:latest .
     docker save -o qp.tar 127.0.0.1:80/qp:latest
     sudo chmod 755 qp.tar
     sudo chown "${SUDO_USER:-$USER}" qp.tar
-
-    # Import the image into the containerd container runtime
-    sudo ctr -n=k8s.io image import qp.tar
 else
     echo "Quality of Experience (QoE) Predictor xApp (qp) is already built, skipping."
 fi
+
+sudo ctr -n=k8s.io image import "${IMPORT_ARGS[@]}" qp.tar
 
 echo "Onboarding the Quality of Experience (QoE) Predictor xApp (qp)..."
 OUTPUT=$(sudo dms_cli onboard ./xapp-descriptor/config_updated.json ./xapp-descriptor/schema.json)
@@ -232,8 +239,8 @@ fi
 
 echo "Starting QP sample cell-data loader inside the xApp pod..."
 kubectl rollout status deployment/ricxapp-qp -n ricxapp --timeout=120s
-POD_NAME=$(kubectl get pods -n ricxapp -l app=ricxapp-qp -o jsonpath='{.items[0].metadata.name}')
-kubectl exec -n ricxapp "$POD_NAME" -- /bin/sh -c "pgrep -f '[p]ython3 /src/insert.py' >/dev/null || setsid -f /bin/sh -c 'cd / && exec python3 /src/insert.py >/tmp/qp_insert.log 2>&1 </dev/null'"
+POD_NAME=$(kubectl get pods -n ricxapp -l app=ricxapp-qp -o json | jq -er 'first(.items[] | select(.metadata.deletionTimestamp == null and any(.status.conditions[]?; .type == "Ready" and .status == "True")) | .metadata.name)')
+kubectl exec -n ricxapp "$POD_NAME" -- /bin/sh -c "cd / && setsid -f flock -n -F /tmp/qp_insert.lock /bin/sh -c 'exec python3 -m src.insert >/tmp/qp_insert.log 2>&1 </dev/null'"
 
 cd "$PARENT_DIR"
 

@@ -59,5 +59,6 @@ else
         -e DEBUG=1 \
         -e STORAGE=local \
         -e STORAGE_LOCAL_ROOTDIR=/charts \
+        -e DISABLE_STATEFILES=true \
         -v "${STORAGE_DIR}:/charts" "${IMAGE}"
 fi

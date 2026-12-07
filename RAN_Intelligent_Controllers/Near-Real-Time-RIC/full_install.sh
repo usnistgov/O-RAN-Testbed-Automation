@@ -44,7 +44,33 @@ CURRENT_DIR=$(pwd)
 SCRIPT_DIR=$(dirname "$(realpath "$0")")
 cd "$SCRIPT_DIR"
 
+ASSUME_YES=false
+for ARG in "$@"; do
+    case "$ARG" in
+    -y | --yes) ASSUME_YES=true ;;
+    esac
+done
+
 echo "Installing Near-Real-Time RAN Intelligent Controller (O-RAN SC)..."
+
+# Check CPU topology compatibility
+CPU_TOPOLOGY_AVAILABLE=false
+for CPU in /sys/devices/system/cpu/cpu[0-9]*; do
+    if [ -r "$CPU/topology/core_id" ]; then
+        CPU_TOPOLOGY_AVAILABLE=true
+        break
+    fi
+done
+if [ "$CPU_TOPOLOGY_AVAILABLE" = false ]; then
+    echo "WARNING: CPU topology information is missing from sysfs (kernel: $(uname -r))."
+    echo "Kubernetes may fail to initialize its CPU manager. Consider using a different Linux kernel."
+    if [ "$ASSUME_YES" = false ]; then
+        if ! read -r -p "Continue with installation? [y/N]: " RESPONSE || [[ ! "$RESPONSE" =~ ^[Yy]([Ee][Ss])?$ ]]; then
+            exit 1
+        fi
+    fi
+fi
+
 # Modifies the needrestart configuration to suppress interactive prompts
 if [ -d /etc/needrestart ]; then
     sudo install -d -m 0755 /etc/needrestart/conf.d
@@ -57,7 +83,7 @@ fi
 
 # Run a sudo command every minute to ensure script execution without user interaction
 ./install_scripts/start_sudo_refresh.sh
-trap './install_scripts/stop_sudo_refresh.sh 2>/dev/null || true' EXIT
+trap '"$SCRIPT_DIR/install_scripts/stop_sudo_refresh.sh" 2>/dev/null || true' EXIT
 
 # Get the start timestamp in seconds
 INSTALL_START_TIME=$(date +%s)
@@ -172,11 +198,19 @@ else
     fi
 
     if ! ./install_k8s_and_helm.sh; then
-        echo "An error occured when running $SCRIPT_DIR/install_k8s_and_helm.sh."
+        echo "An error occurred when running $(pwd)/install_k8s_and_helm.sh."
         exit 1
     fi
     sudo systemctl start kubelet
+fi
 
+echo
+echo "Installing k9s..."
+if ! sudo "$SCRIPT_DIR/install_scripts/install_k9s.sh"; then
+    echo "Could not install k9s at the moment, skipping."
+fi
+
+if [ "$SHOULD_RESET_KUBE" = true ]; then
     # Ensure the correct YAML editor is installed
     "$SCRIPT_DIR/install_scripts/./ensure_consistent_yq.sh"
 
@@ -201,20 +235,16 @@ else
     echo
     echo "Installing Helm Chart and Museum..."
     cd "$SCRIPT_DIR/ric-dep/bin"
-    if helm plugin list | grep -q servecm; then
-        echo "servecm plugin already installed, removing..."
-        helm plugin remove servecm
-    fi
     sudo ./install_common_templates_to_helm.sh
 fi
 sudo systemctl start kubelet
 
 cd "$SCRIPT_DIR"
 
-if ! command -v docker &>/dev/null; then
-    echo "Docker command not found, installing Docker..."
-    sudo ./install_scripts/install_docker.sh
-fi
+sudo ./install_scripts/install_docker.sh
+
+# Stop the refresher before exec replaces this shell
+"$SCRIPT_DIR/install_scripts/stop_sudo_refresh.sh" >/dev/null
 
 # Check if docker is accessible from the current user, and if not, repair its permissions
 if [ -z "$FIXED_DOCKER_PERMS" ]; then
@@ -240,14 +270,12 @@ if [ -z "$FIXED_DOCKER_PERMS" ]; then
     fi
 fi
 
+# Run a sudo command every minute to ensure script execution without user interaction
+"$SCRIPT_DIR/install_scripts/start_sudo_refresh.sh"
+
 # Ensure docker is configured properly
 sudo ./install_scripts/enable_docker_build_kit.sh
-
-echo
-echo "Installing k9s..."
-if ! sudo ./install_scripts/install_k9s.sh; then
-    echo "Could not install k9s at the moment, skipping."
-fi
+./install_scripts/ensure_amd64_emulation.sh
 
 echo
 echo "Installing Near-Real Time RAN Intelligent Controller (O-RAN SC)..."
@@ -373,6 +401,18 @@ fi
 
 sudo ./install_scripts/wait_for_kubectl.sh
 
+case "$(uname -m)" in
+aarch64 | arm64)
+    # Keep AMD64 addresses in range under QEMU
+    kubectl set env -n ricplt deployment,statefulset -l 'app in (ricplt-a1mediator,ricplt-alarmmanager,ricplt-appmgr,ricplt-dbaas,ricplt-e2mgr,ricplt-e2term-alpha,ricplt-rtmgr,ricplt-submgr,ricplt-vespamgr)' QEMU_GUEST_BASE=0x800000000000
+    for POD in $(kubectl get pod -n ricplt -l app=ricplt-dbaas -o name); do
+        if [ "$(kubectl get -n ricplt "$POD" -o jsonpath='{.spec.containers[0].env[?(@.name=="QEMU_GUEST_BASE")].value}')" != "0x800000000000" ]; then
+            kubectl delete -n ricplt "$POD" --wait=false
+        fi
+    done
+    ;;
+esac
+
 kubectl get pods -A || true
 echo
 echo "Attempting to remove any remaining taints from control-plane/master..."
@@ -409,7 +449,7 @@ else
             sudo find e2-interface/ -type f -exec sed -i "s/36422/$E2_TERM_PORT/g" {} +
         fi
     fi
-    sudo ./install_scripts/install_e2sim.sh
+    ./install_scripts/install_e2sim.sh
 fi
 
 echo

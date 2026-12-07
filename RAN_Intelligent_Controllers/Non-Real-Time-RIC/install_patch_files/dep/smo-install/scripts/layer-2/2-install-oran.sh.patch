@@ -1,0 +1,15 @@
+diff --git a/smo-install/scripts/layer-2/2-install-oran.sh b/smo-install/scripts/layer-2/2-install-oran.sh
+index 8b2c762..1c4d46c 100755
+--- a/smo-install/scripts/layer-2/2-install-oran.sh
++++ b/smo-install/scripts/layer-2/2-install-oran.sh
+@@ -93,7 +93,7 @@ echo "SMO pre configuration done."
+
+ echo "Starting ONAP & NONRTRIC namespaces ..."
+-../sub-scripts/install-onap.sh ../../helm-override/"$FLAVOUR"/onap-override.yaml "$TARGET_HELM_REPO" "$timestamp"
+-../sub-scripts/install-nonrtric.sh ../../helm-override/"$FLAVOUR"/oran-override.yaml "$TARGET_HELM_REPO" "$timestamp"
+-../sub-scripts/install-smo.sh ../../helm-override/"$FLAVOUR"/oran-override.yaml "$TARGET_HELM_REPO" "$timestamp"
++../sub-scripts/install-onap.sh ../../helm-override/"$FLAVOUR"/onap-override.yaml "$TARGET_HELM_REPO" "$timestamp" || exit 1
++../sub-scripts/install-nonrtric.sh ../../helm-override/"$FLAVOUR"/oran-override.yaml "$TARGET_HELM_REPO" "$timestamp" || exit 1
++../sub-scripts/install-smo.sh ../../helm-override/"$FLAVOUR"/oran-override.yaml "$TARGET_HELM_REPO" "$timestamp" || exit 1
+
+ echo "Starting SMO Post Configuration ..."

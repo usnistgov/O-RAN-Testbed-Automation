@@ -26,6 +26,8 @@
 #include "OctetString.h"
 #include "PduSessionEstablishRequest.h"
 #include "PduSessionEstablishmentAccept.h"
+#include "PduSessionModificationCommand.h"
+#include "PduSessionModificationComplete.h"
 #include "RegistrationAccept.h"
 #include "SORTransparentContainer.h"
 #include "FGSIdentityResponse.h"
@@ -44,16 +46,17 @@
 #include "openair3/UTILS/conversions.h"
 #include "secu_defs.h"
 #include "utils.h"
-#include "openair2/SDAP/nr_sdap/nr_sdap.h"
-#include "openair2/SDAP/nr_sdap/nr_sdap_entity.h"
 #include "fgs_nas_utils.h"
 #include "fgmm_service_accept.h"
 #include "fgmm_service_reject.h"
+#include "tuntap_if.h"
 #include "fgmm_registration_reject.h"
 #include "fgmm_authentication_reject.h"
+#include "fgmm_configuration_update_command.h"
 #include "ds/byte_array.h"
 #include "key_nas_deriver.h"
 #include "nr-uesoftmodem.h"
+#include "openair2/SDAP/nr_sdap/nr_sdap_qos_rule.h"
 
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
 #include "curve_25519.h"
@@ -69,7 +72,7 @@ static const char hex[] = "0123456789abcdef";
 
 static nr_ue_nas_t nr_ue_nas[MAX_NUM_NR_UE_INST] = {0};
 
-nr_ue_nas_t *get_nr_ue_nas_info(uint8_t ue_inst)
+nr_ue_nas_t *get_nr_ue_nas_info(int ue_inst)
 {
   AssertFatal(ue_inst >= 0 && ue_inst < MAX_NUM_NR_UE_INST, "Invalid UE instance\n");
   return &nr_ue_nas[ue_inst];
@@ -367,6 +370,7 @@ static security_state_t nas_security_rx_process(nr_ue_nas_t *nas, byte_array_t b
 
   /* synchronize NAS SQN, based on 24.501 4.4.3.1 */
   // Sequence number
+  const uint32_t nas_count_dl_prev = nas->security.nas_count_dl;
   int nas_sqn = buffer.buf[6];
   int target_sqn = nas->security.nas_count_dl & 0xff;
   if (nas_sqn != target_sqn) {
@@ -392,8 +396,18 @@ static security_state_t nas_security_rx_process(nr_ue_nas_t *nas, byte_array_t b
                            true,
                            computed_mac);
 
-  if (memcmp(received_mac, computed_mac, NAS_INTEGRITY_SIZE) != 0)
+  if (memcmp(received_mac, computed_mac, NAS_INTEGRITY_SIZE) != 0) {
+    /* the estimated NAS COUNT is only valid for a message that passes the integrity check (24.501 4.4.3.1): a
+     * retransmitted (replayed) or corrupted message must not move it, otherwise all following messages fail */
+    LOG_W(NAS,
+          "[UE %ld] DL NAS integrity check failed: SQN %d, expected NAS COUNT %u, estimated %u\n",
+          nas->UE_id,
+          nas_sqn,
+          nas_count_dl_prev,
+          nas->security.nas_count_dl);
+    nas->security.nas_count_dl = nas_count_dl_prev;
     return NAS_SECURITY_INTEGRITY_FAILED;
+  }
 
   /* decipher */
   nas_security_decrypt_payload(nas, buffer, true);
@@ -817,6 +831,10 @@ nr_ue_nas_t *get_ue_nas_info(module_id_t module_id)
   if (!nr_ue_nas[module_id].uicc) {
     nr_ue_nas[module_id].uicc = checkUicc(module_id);
     nr_ue_nas[module_id].UE_id = module_id;
+    for (int i = 0; i < MAX_NUM_PSI; i++) {
+      nr_ue_nas[module_id].pdu_tun[i].sock = -1;
+      nr_ue_nas[module_id].pdu_tun[i].qfi = -1;
+    }
   }
   return &nr_ue_nas[module_id];
 }
@@ -1029,7 +1047,7 @@ void generateRegistrationRequest(as_nas_info_t *initialNasMsg, nr_ue_nas_t *nas,
   }
 }
 
-void generateServiceRequest(as_nas_info_t *initialNasMsg, nr_ue_nas_t *nas)
+void generateServiceRequest(as_nas_info_t *initialNasMsg, nr_ue_nas_t *nas, bool mo_ul_data)
 {
   LOG_I(NAS, "Generate initial NAS message: Service Request\n");
   int size = 0;
@@ -1052,17 +1070,24 @@ void generateServiceRequest(as_nas_info_t *initialNasMsg, nr_ue_nas_t *nas)
   // 5G-S-TMSI
   size += fill_fgstmsi(&mm_msg->fiveg_s_tmsi, nas->guti);
 
-  // PDU session status is a non-cleartext Service Request IE (TS 24.501 8.2.16.3).
-  // Here configured UE PDU sessions are marked active to trigger the NAS container path.
+  /* Optional non-cleartext IEs (TS 24.501 4.4.6, TS 33.501 6.4.6):
+   * - PDU session status (8.2.16.3 / 9.11.3.44) from preserved 5GSM state
+   * - Uplink data status (8.2.16.2 / 9.11.3.57) if MO UL data pending */
   uint8_t pdu_session_status[MAX_NUM_PSI] = {0};
-  bool has_non_cleartext_ies = false;
-  for (int i = 0; i < nas->uicc->n_pdu_sessions; ++i) {
-    const int pdu_id = nas->uicc->pdu_sessions[i].id;
-    if (pdu_id > 0 && pdu_id < MAX_NUM_PSI) {
-      pdu_session_status[pdu_id] = PDU_SESSION_ACTIVE;
-      has_non_cleartext_ies = true;
+  uint8_t uplink_data_status[MAX_NUM_PSI] = {0};
+  bool has_pdu_session_status = false;
+  bool has_uplink_data_status = false;
+  for (int pdu_id = 1; pdu_id < MAX_NUM_PSI; pdu_id++) {
+    if (nas->psi_status[pdu_id] == PDU_SESSION_INACTIVE)
+      continue;
+    pdu_session_status[pdu_id] = PDU_SESSION_ACTIVE;
+    has_pdu_session_status = true;
+    if (mo_ul_data) {
+      uplink_data_status[pdu_id] = PDU_SESSION_ACTIVE;
+      has_uplink_data_status = true;
     }
   }
+  const bool has_non_cleartext_ies = has_pdu_session_status || has_uplink_data_status;
 
   /* message encoding */
   if (security_protected) {
@@ -1081,12 +1106,22 @@ void generateServiceRequest(as_nas_info_t *initialNasMsg, nr_ue_nas_t *nas)
     if (has_non_cleartext_ies) {
       fgmm_nas_message_plain_t full_sr = plain;
       fgs_service_request_msg_t *full_mm_msg = &full_sr.mm_msg.service_request;
-      full_mm_msg->has_pdu_session_status = true;
-      memcpy(full_mm_msg->pdu_session_status, pdu_session_status, sizeof(full_mm_msg->pdu_session_status));
+      if (has_uplink_data_status) {
+        full_mm_msg->has_uplink_data_status = true;
+        memcpy(full_mm_msg->uplink_data_status, uplink_data_status, sizeof(full_mm_msg->uplink_data_status));
+      }
+      if (has_pdu_session_status) {
+        full_mm_msg->has_pdu_session_status = true;
+        memcpy(full_mm_msg->pdu_session_status, pdu_session_status, sizeof(full_mm_msg->pdu_session_status));
+      }
 
-      const int full_sr_size = plain_sr_size + MIN_PDU_SESSION_CONTENTS_LEN + 2;
-      uint8_t *inner_sr = calloc_or_fail(full_sr_size, sizeof(*inner_sr));
-      const int inner_sr_len = mm_msg_encode(&full_sr, inner_sr, full_sr_size);
+      int inner_buf_size = plain_sr_size;
+      if (has_uplink_data_status)
+        inner_buf_size += MIN_PDU_SESSION_CONTENTS_LEN + 2;
+      if (has_pdu_session_status)
+        inner_buf_size += MIN_PDU_SESSION_CONTENTS_LEN + 2;
+      uint8_t *inner_sr = calloc_or_fail(inner_buf_size, sizeof(*inner_sr));
+      const int inner_sr_len = mm_msg_encode(&full_sr, inner_sr, inner_buf_size);
       if (inner_sr_len <= 0) {
         free(inner_sr);
         AssertFatal(false, "Failed to encode Service Request NAS container payload\n");
@@ -1298,7 +1333,12 @@ static void handle_authentication_reject(nr_ue_nas_t *nas, uint8_t *pdu, int pdu
   uint8_t eap_msg[MAX_EAP_CONTENTS_LEN] = {0};
   fgmm_auth_reject_msg_t msg = {.eap_msg.buf = eap_msg};
 
-  byte_array_t ba = {.buf = pdu + 3 /* skip header */, .len = pdu_length};
+  if (!pdu || pdu_length < sizeof(fgmm_msg_header_t)) {
+    LOG_E(NAS, "Authentication Reject header is missing or too short\n");
+    return;
+  }
+
+  byte_array_t ba = {.buf = pdu + sizeof(fgmm_msg_header_t), .len = pdu_length - sizeof(fgmm_msg_header_t)};
   if (decode_fgmm_auth_reject(&msg, &ba) < 0) {
     LOG_E(NAS, "Could not decode Authentication Reject\n");
     return;
@@ -1628,6 +1668,49 @@ static void generateRegistrationComplete(nr_ue_nas_t *nas,
   nas->fiveGMM_state = FGS_REGISTERED;
 }
 
+/** @brief Configuration Update Complete (24.501 8.2.20): plain 5GMM header only, integrity protected and ciphered */
+static void generateConfigurationUpdateComplete(nr_ue_nas_t *nas, as_nas_info_t *initialNasMsg)
+{
+  fgmm_nas_msg_security_protected_t sp = {0};
+  sp.header.protocol_discriminator = FGS_MOBILITY_MANAGEMENT_MESSAGE;
+  sp.header.security_header_type = INTEGRITY_PROTECTED_AND_CIPHERED;
+  sp.header.sequence_number = nas->security.nas_count_ul & 0xff;
+  sp.plain.header = set_mm_header(FGS_CONFIGURATION_UPDATE_COMPLETE, PLAIN_5GS_MSG);
+  const int length = 7 + sizeof(sp.plain.header);
+
+  initialNasMsg->nas_data = malloc_or_fail(length * sizeof(*initialNasMsg->nas_data));
+  initialNasMsg->length = length;
+  int encoded = nas_protected_security_header_encode(initialNasMsg->nas_data, &sp.header, length);
+  if (encoded < 0 || mm_msg_encode(&sp.plain, initialNasMsg->nas_data + encoded, length - encoded) < 0) {
+    LOG_E(NAS, "generateConfigurationUpdateComplete: failed to encode the message\n");
+    free(initialNasMsg->nas_data);
+    *initialNasMsg = (as_nas_info_t){0};
+    return;
+  }
+
+  /* ciphering */
+  nas_stream_cipher_t stream_cipher;
+  uint8_t buf[length - 7];
+  stream_cipher.context = nas->security_container->ciphering_context;
+  AssertFatal(nas->security.nas_count_ul <= 0xffffff, "fatal: NAS COUNT UL too big (todo: fix that)\n");
+  stream_cipher.count = nas->security.nas_count_ul;
+  stream_cipher.bearer = 1;
+  stream_cipher.direction = 0;
+  stream_cipher.message = (unsigned char *)(initialNasMsg->nas_data + 7);
+  stream_cipher.blength = (length - 7) << 3;
+  stream_compute_encrypt(nas->security_container->ciphering_algorithm, &stream_cipher, buf);
+  memcpy(stream_cipher.message, buf, length - 7);
+
+  /* integrity protection */
+  uint8_t mac[NAS_INTEGRITY_SIZE];
+  stream_cipher.context = nas->security_container->integrity_context;
+  stream_cipher.count = nas->security.nas_count_ul++;
+  stream_cipher.message = (unsigned char *)(initialNasMsg->nas_data + 6);
+  stream_cipher.blength = (length - 6) << 3;
+  stream_compute_integrity(nas->security_container->integrity_algorithm, &stream_cipher, mac);
+  memcpy(initialNasMsg->nas_data + 2, mac, NAS_INTEGRITY_SIZE);
+}
+
 /**
  * @brief Capture IPv4 PDU Session Address
  */
@@ -1661,24 +1744,25 @@ static int capture_ipv6_addr(const uint8_t *addr, char *ip, size_t len)
  * @brief Process PDU Session Address in PDU Session Establishment Accept message
  *        and configure the tun interface
  */
-static void process_pdu_session_addr(pdu_session_establishment_accept_msg_t *msg,
-                                     int instance_id,
-                                     int pdu_session_id,
-                                     bool is_default)
+static void process_pdu_session_addr(pdu_session_establishment_accept_msg_t *msg, int pdu_session_id, nas_ue_pdu_tun_t *t)
 {
   uint8_t *addr = msg->pdu_addr_ie.pdu_addr_oct;
+  AssertFatal(pdu_session_id > 0 && pdu_session_id < MAX_NUM_PSI, "invalid PDU session ID %d\n", pdu_session_id);
+  // the PDU session gives one host address, not a subnet: with a wider mask
+  // the kernel takes some of the addresses of the pool for broadcast ones
+  const char *host_mask = "255.255.255.255";
 
   switch (msg->pdu_addr_ie.pdu_type) {
     case PDU_SESSION_TYPE_IPV4: {
       char ip[20];
       capture_ipv4_addr(&addr[0], ip, sizeof(ip));
-      create_ue_ip_if(ip, NULL, instance_id, pdu_session_id, is_default);
+      nr_ue_tun_create_ip_if(t, ip, host_mask, NULL);
     } break;
 
     case PDU_SESSION_TYPE_IPV6: {
       char ipv6[40];
       capture_ipv6_addr(addr, ipv6, sizeof(ipv6));
-      create_ue_ip_if(NULL, ipv6, instance_id, pdu_session_id, is_default);
+      nr_ue_tun_create_ip_if(t, NULL, NULL, ipv6);
     } break;
 
     case PDU_SESSION_TYPE_IPV4V6: {
@@ -1686,7 +1770,7 @@ static void process_pdu_session_addr(pdu_session_establishment_accept_msg_t *msg
       capture_ipv6_addr(addr, ipv6, sizeof(ipv6));
       char ipv4[20];
       capture_ipv4_addr(&addr[IPv6_INTERFACE_ID_LENGTH], ipv4, sizeof(ipv4));
-      create_ue_ip_if(ipv4, ipv6, instance_id, pdu_session_id, is_default);
+      nr_ue_tun_create_ip_if(t, ipv4, host_mask, ipv6);
     } break;
 
     default:
@@ -1695,10 +1779,68 @@ static void process_pdu_session_addr(pdu_session_establishment_accept_msg_t *msg
   }
 }
 
+/** @brief Set one PSI from a NAS TUN entry */
+static void nas_tun_psi_set(nas_tun_psi_t *out, int pdusession_id, nas_ue_pdu_tun_t *t)
+{
+  out->pdusession_id = pdusession_id;
+  out->sock = t->sock;
+  out->qfi = t->qfi;
+  out->reader_thread = &t->reader_thread;
+}
+
+/** @brief Ask RRC to start the user-plane TUN reader for one PSI */
+static void send_nas_tun_req(nr_ue_nas_t *nas, int pdusession_id)
+{
+  DevAssert(pdusession_id > 0 && pdusession_id < MAX_NUM_PSI);
+  nas_ue_pdu_tun_t *t = &nas->pdu_tun[pdusession_id];
+  DevAssert(t->sock >= 0);
+  MessageDef *msg = itti_alloc_new_message(TASK_NAS_NRUE, nas->UE_id, NAS_TUN_REQ);
+  nas_tun_req_t *req = &NAS_TUN_REQ(msg);
+  req->action = NAS_TUN_START_USER_PLANE;
+  req->n_psi = 1;
+  nas_tun_psi_set(&req->psi[0], pdusession_id, t);
+  itti_send_msg_to_task(TASK_RRC_NRUE, nas->UE_id, msg);
+}
+
+/** @brief Ask RRC to change how TUN uplink is read for this UE
+ * User-plane mode: include every active PDU session so RRC can bind SDAP and start the reader
+ * Idle-listener mode: send only the mode with an empty session list */
+static void send_nas_tun_req_action(nr_ue_nas_t *nas, nas_tun_req_action_t action)
+{
+  MessageDef *msg = itti_alloc_new_message(TASK_NAS_NRUE, nas->UE_id, NAS_TUN_REQ);
+  nas_tun_req_t *req = &NAS_TUN_REQ(msg);
+  req->action = action;
+  if (action == NAS_TUN_START_USER_PLANE) {
+    for (int psi = 1; psi < MAX_NUM_PSI && req->n_psi < NAS_TUN_LIST_MAX; psi++) {
+      nas_ue_pdu_tun_t *t = &nas->pdu_tun[psi];
+      if (nas->psi_status[psi] == PDU_SESSION_INACTIVE || t->sock < 0)
+        continue;
+      nas_tun_psi_set(&req->psi[req->n_psi], psi, t);
+      req->n_psi++;
+    }
+  }
+  itti_send_msg_to_task(TASK_RRC_NRUE, nas->UE_id, msg);
+}
+
+/**
+ * @brief Return the PDU session config for matching PDU session ID and type
+ */
+static const pdu_session_config_t *get_pdu_session_config(const uicc_t *uicc, int id, const pdu_session_establishment_accept_msg_t *msg)
+{
+  for (int idx = 0; idx < uicc->n_pdu_sessions; ++idx) {
+    const pdu_session_config_t *pdu = &uicc->pdu_sessions[idx];
+    bool msg_ipv4or6 = msg->pdu_type == PDU_SESSION_TYPE_IPV4 || msg->pdu_type == PDU_SESSION_TYPE_IPV6;
+    bool correct_type = pdu->type == msg->pdu_type || (pdu->type == PDU_SESSION_TYPE_IPV4V6 && msg_ipv4or6);
+    if (pdu->id == id && correct_type)
+      return pdu;
+  }
+  return NULL;
+}
+
 /**
  * @brief Handle PDU Session Establishment Accept and process decoded message
  */
-static void handle_pdu_session_accept(const nr_ue_nas_t *nas, uint8_t *pdu_buffer, uint32_t msg_length, int instance)
+static void handle_pdu_session_accept(nr_ue_nas_t *nas, uint8_t *pdu_buffer, uint32_t msg_length)
 {
   pdu_session_establishment_accept_msg_t msg = {0};
   int size = 0;
@@ -1741,15 +1883,8 @@ static void handle_pdu_session_accept(const nr_ue_nas_t *nas, uint8_t *pdu_buffe
     return;
   }
 
-  int idx;
-  for (idx = 0; idx < nas->uicc->n_pdu_sessions; ++idx) {
-    const pdu_session_config_t *pdu = &nas->uicc->pdu_sessions[idx];
-    bool msg_ipv4or6 = msg.pdu_type == PDU_SESSION_TYPE_IPV4 || msg.pdu_type == PDU_SESSION_TYPE_IPV6;
-    bool correct_type = pdu->type == msg.pdu_type || (pdu->type == PDU_SESSION_TYPE_IPV4V6 && msg_ipv4or6);
-    if (pdu->id == sm_header.pdu_session_id && correct_type)
-      break;
-  }
-  if (idx == nas->uicc->n_pdu_sessions) {
+  const pdu_session_config_t *pdu = get_pdu_session_config(nas->uicc, sm_header.pdu_session_id, &msg);
+  if (!pdu) {
     LOG_E(NAS,
           "PDU session establishment accept for ID %d type %d not in list of configured PDU sessions, abort transaction\n",
           sm_header.pdu_session_id,
@@ -1757,24 +1892,317 @@ static void handle_pdu_session_accept(const nr_ue_nas_t *nas, uint8_t *pdu_buffe
     return;
   }
 
+  AssertFatal(sm_header.pdu_session_id > 0 && sm_header.pdu_session_id < MAX_NUM_PSI,
+              "invalid PDU session ID %d\n",
+              sm_header.pdu_session_id);
+  nas_ue_pdu_tun_t *t = &nas->pdu_tun[sm_header.pdu_session_id];
+
   // Set QFI before starting UE interface thread to avoid early SDUs using 0-initialized QFI.
-  set_qfi(msg.qos_rules.rule->qfi, sm_header.pdu_session_id, instance);
+  nr_ue_tun_store_qfi(t, msg.qos_rules.rule->qfi);
 
   // process PDU Session: pass ID -1 to not append PDU ID to interface
-  bool is_default = idx == 0;
+  bool is_default = pdu == nas->uicc->pdu_sessions; // if first index
+  // if a name has been provided, use that, else auto-generate interface name
+  if (pdu->ifname) {
+    int ret = snprintf(t->ifname, IFNAMSIZ, "%s", pdu->ifname);
+    if (ret >= IFNAMSIZ) {
+      LOG_E(NAS, "could not format interface name '%s': resulting length is %d\n", pdu->ifname, ret);
+      return;
+    }
+  } else {
+    const int ifname_pdu_id = is_default ? -1 : sm_header.pdu_session_id;
+    bool is_eth = msg.pdu_type == PDU_SESSION_TYPE_ETHER;
+    tuntap_generate_ue_ifname(t->ifname, is_eth ? IFF_TAP : IFF_TUN, nas->UE_id, ifname_pdu_id);
+  }
   if (msg.pdu_type == PDU_SESSION_TYPE_ETHER) {
-    create_ue_eth_if(instance, sm_header.pdu_session_id, is_default);
+    nr_ue_tun_create_eth_if(t);
   } else if (msg.pdu_addr_ie.pdu_length) {
-    process_pdu_session_addr(&msg, instance, sm_header.pdu_session_id, is_default);
+    process_pdu_session_addr(&msg, sm_header.pdu_session_id, t);
   } else {
     LOG_W(NAS, "Unhandled PDU session type %d, ignoring PDU session ID %d\n", msg.pdu_type, sm_header.pdu_session_id);
+    return;
   }
+  /* Track active PDU session for later PDU session status IE (24.501 8.2.16.3) */
+  nas->psi_status[sm_header.pdu_session_id] = PDU_SESSION_ACTIVE;
+  // ask RRC to start connected reader for this PSI
+  if (t->sock > 0)
+    send_nas_tun_req(nas, sm_header.pdu_session_id);
+  else
+    LOG_W(NAS, "could not create data interface reader thread, cannot inject data traffic\n");
+}
+
+static void send_nas_uplink_data_req(nr_ue_nas_t *nas, const as_nas_info_t *initial_nas_msg)
+{
+  MessageDef *msg = itti_alloc_new_message(TASK_NAS_NRUE, nas->UE_id, NAS_UPLINK_DATA_REQ);
+  ul_info_transfer_req_t *req = &NAS_UPLINK_DATA_REQ(msg);
+  req->UEid = nas->UE_id;
+  req->nasMsg.nas_data = initial_nas_msg->nas_data;
+  req->nasMsg.length = initial_nas_msg->length;
+  itti_send_msg_to_task(TASK_RRC_NRUE, nas->UE_id, msg);
+}
+
+static void generatePduSessionModificationComplete(nr_ue_nas_t *nas,
+                                                   as_nas_info_t *responseMsg,
+                                                   uint8_t pdu_session_id,
+                                                   uint8_t pti)
+{
+  int size = 0;
+
+  // Setup PDU session modification complete message
+  uint16_t req_length = 4;
+  uint8_t *req_buffer = malloc_or_fail(req_length);
+  pdu_session_modification_complete_msg pdu_session_mod_complete;
+  pdu_session_mod_complete.protocoldiscriminator = FGS_SESSION_MANAGEMENT_MESSAGE;
+  pdu_session_mod_complete.pdusessionid = pdu_session_id;
+  pdu_session_mod_complete.pti = pti;
+  pdu_session_mod_complete.pdusessionmodificationcompletemsgtype = FGS_PDU_SESSION_MODIFICATION_COMPLETE;
+  encode_pdu_session_modification_complete(&pdu_session_mod_complete, req_buffer, req_length);
+
+  nas_stream_cipher_t stream_cipher = {0};
+  uint8_t mac[NAS_INTEGRITY_SIZE];
+
+  // 5GMM security protected message
+  fgmm_nas_msg_security_protected_t sp_msg = {0};
+  // 5GMM security protected message header
+  fgs_nas_message_security_header_t *sp_header = &sp_msg.header;
+  sp_header->protocol_discriminator = FGS_MOBILITY_MANAGEMENT_MESSAGE;
+  sp_header->security_header_type = INTEGRITY_PROTECTED_AND_CIPHERED;
+  sp_header->sequence_number = nas->security.nas_count_ul & 0xff;
+
+  size += 7;
+
+  fgmm_nas_message_plain_t *plain = &sp_msg.plain;
+
+  // Plain 5GMM header
+  plain->header = set_mm_header(FGS_UPLINK_NAS_TRANSPORT, PLAIN_5GS_MSG);
+  size += sizeof(plain->header);
+
+  fgs_uplink_nas_transport_msg *mm_msg = &plain->mm_msg.uplink_nas_transport;
+  mm_msg->payloadcontainertype.type = 1;
+  size += 1;
+  mm_msg->fgspayloadcontainer.payloadcontainercontents.length = req_length;
+  mm_msg->fgspayloadcontainer.payloadcontainercontents.value = req_buffer;
+  size += (2 + req_length);
+  mm_msg->pdusessionid = pdu_session_id;
+  size += 2;
+
+  // Encode the message
+  responseMsg->nas_data = malloc_or_fail(size * sizeof(*responseMsg->nas_data));
+  int security_header_len = nas_protected_security_header_encode(responseMsg->nas_data, sp_header, size);
+
+  responseMsg->length =
+      security_header_len
+      + mm_msg_encode(plain, (uint8_t *)(responseMsg->nas_data + security_header_len), size - security_header_len);
+
+  // Free allocated memory after encode
+  free(req_buffer);
+
+  /* ciphering */
+  uint8_t buf[responseMsg->length - 7];
+  stream_cipher.context = nas->security_container->ciphering_context;
+  AssertFatal(nas->security.nas_count_ul <= 0xffffff, "fatal: NAS COUNT UL too big (todo: fix that)\n");
+  stream_cipher.count = nas->security.nas_count_ul;
+  stream_cipher.bearer = 1;
+  stream_cipher.message = (unsigned char *)(responseMsg->nas_data + 7);
+  /* length in bits */
+  stream_cipher.blength = (responseMsg->length - 7) << 3;
+  stream_compute_encrypt(nas->security_container->ciphering_algorithm, &stream_cipher, buf);
+  memcpy(stream_cipher.message, buf, responseMsg->length - 7);
+
+  /* integrity protection */
+  stream_cipher.context = nas->security_container->integrity_context;
+  stream_cipher.count = nas->security.nas_count_ul++;
+  stream_cipher.bearer = 1;
+  stream_cipher.message = (unsigned char *)(responseMsg->nas_data + 6);
+  /* length in bits */
+  stream_cipher.blength = (responseMsg->length - 6) << 3;
+  stream_compute_integrity(nas->security_container->integrity_algorithm, &stream_cipher, mac);
+
+  for (int i = 0; i < 4; i++) {
+    responseMsg->nas_data[2 + i] = mac[i];
+  }
+}
+
+/**
+ * @brief Handle PDU Session Modification Command
+ */
+static void handle_pdu_session_modification_command(nr_ue_nas_t *nas, uint8_t *pdu_buffer, uint32_t msg_length)
+{
+  pdu_session_modification_command_msg_t msg = {0};
+  int size = 0;
+  int decoded = 0;
+
+  // Security protected NAS header (7 bytes)
+  fgs_nas_message_security_header_t sec_nas_hdr = {0};
+  if ((decoded = decode_5gs_security_protected_header(&sec_nas_hdr, pdu_buffer, msg_length)) < 0) {
+    LOG_E(NAS, "decode_5gs_security_protected_header failure in PDU Session Modification Command decoding\n");
+    return;
+  }
+  size += decoded;
+
+  // decode plain 5GMM message header
+  fgmm_msg_header_t mm_header = {0};
+  if ((decoded = decode_5gmm_msg_header(&mm_header, pdu_buffer + size, msg_length - size)) < 0) {
+    LOG_E(NAS, "decode_5gmm_msg_header failure in PDU Session Modification Command decoding\n");
+    return;
+  }
+  size += decoded;
+
+  /* Process container (5GSM message) */
+  // Payload container type and spare (1 octet)
+  size++;
+  // Payload container length
+  uint16_t iei_len = 0;
+  GET_SHORT(pdu_buffer + size, iei_len);
+  size += sizeof(iei_len);
+  // decode plain 5GSM message header
+  fgsm_msg_header_t sm_header = {0};
+  if ((decoded = decode_5gsm_msg_header(&sm_header, pdu_buffer + size, msg_length - size)) < 0) {
+    LOG_E(NAS, "decode_5gsm_msg_header failure in PDU Session Modification Command decoding\n");
+    return;
+  }
+  size += decoded;
+
+  // decode PDU Session Modification Command
+  if (iei_len < decoded || size + (iei_len - decoded) > msg_length) {
+    LOG_E(NAS, "Invalid payload container length in PDU Session Modification Command\n");
+    return;
+  }
+  uint32_t msg_body_len = iei_len - decoded;
+  if (decode_pdu_session_modification_command(&msg, pdu_buffer + size, msg_body_len) < 0) {
+    LOG_E(NAS, "decode_pdu_session_modification_command failure\n");
+    return;
+  }
+
+  // Process QoS rules if present
+  if (msg.qos_rules_present) {
+    auth_qos_rule_t *qos_rules = &msg.qos_rules;
+
+    for (int i = 0; i < qos_rules->num_rules; i++) {
+      qos_rule_t *rule = &qos_rules->rule[i];
+
+      switch (rule->oc) {
+        case ROC_CREATE_NEW_QOS_RULE:
+          LOG_I(NAS,
+                "PDU session %d: CREATE new QoS rule %d with QFI %d (precedence %d, %d filters)\n",
+                sm_header.pdu_session_id,
+                rule->id,
+                rule->qfi,
+                rule->precedence,
+                rule->nb_pf);
+          // Only update the legacy entity QFI when this is the default QoS rule
+          if (rule->dqr) {
+            nr_ue_tun_store_qfi(&nas->pdu_tun[sm_header.pdu_session_id], rule->qfi);
+            LOG_I(NAS, "PDU session %d: set default QFI to %d\n", sm_header.pdu_session_id, rule->qfi);
+          }
+          nr_sdap_qos_rule_add(nas->UE_id,
+                               sm_header.pdu_session_id,
+                               rule->id,
+                               rule->qfi,
+                               rule->precedence,
+                               rule->dqr,
+                               rule->packet_filters,
+                               rule->num_packet_filters);
+          break;
+
+        case ROC_DELETE_QOS_RULE:
+          LOG_I(NAS, "PDU session %d: DELETE QoS rule %d\n", sm_header.pdu_session_id, rule->id);
+          nr_sdap_qos_rule_remove(nas->UE_id, sm_header.pdu_session_id, rule->id);
+          break;
+
+        case ROC_MODIFY_QOS_RULE_ADD_PF:
+          LOG_I(NAS,
+                "PDU session %d: MODIFY QoS rule %d - ADD %d packet filters (QFI %d)\n",
+                sm_header.pdu_session_id,
+                rule->id,
+                rule->nb_pf,
+                rule->qfi);
+          nr_sdap_qos_rule_update(nas->UE_id,
+                                  sm_header.pdu_session_id,
+                                  rule->id,
+                                  rule->qfi,
+                                  rule->precedence,
+                                  rule->dqr,
+                                  rule->packet_filters,
+                                  rule->num_packet_filters,
+                                  false);
+          break;
+
+        case ROC_MODIFY_QOS_RULE_REPLACE_PF:
+          LOG_I(NAS,
+                "PDU session %d: MODIFY QoS rule %d - REPLACE packet filters with %d new filters (QFI %d)\n",
+                sm_header.pdu_session_id,
+                rule->id,
+                rule->nb_pf,
+                rule->qfi);
+          nr_sdap_qos_rule_update(nas->UE_id,
+                                  sm_header.pdu_session_id,
+                                  rule->id,
+                                  rule->qfi,
+                                  rule->precedence,
+                                  rule->dqr,
+                                  rule->packet_filters,
+                                  rule->num_packet_filters,
+                                  true);
+          break;
+
+        case ROC_MODIFY_QOS_RULE_DELETE_PF:
+          LOG_I(NAS,
+                "PDU session %d: MODIFY QoS rule %d - DELETE %d packet filters (QFI %d)\n",
+                sm_header.pdu_session_id,
+                rule->id,
+                rule->num_pf_delete,
+                rule->qfi);
+          nr_sdap_qos_rule_delete_pf(nas->UE_id,
+                                     sm_header.pdu_session_id,
+                                     rule->id,
+                                     rule->pf_delete_ids,
+                                     rule->num_pf_delete);
+          break;
+
+        case ROC_MODIFY_QOS_RULE_WITHOUT_PF:
+          LOG_I(NAS,
+                "PDU session %d: MODIFY QoS rule %d without changing packet filters (QFI %d)\n",
+                sm_header.pdu_session_id,
+                rule->id,
+                rule->qfi);
+          nr_sdap_qos_rule_update(nas->UE_id,
+                                  sm_header.pdu_session_id,
+                                  rule->id,
+                                  rule->qfi,
+                                  rule->precedence,
+                                  rule->dqr,
+                                  NULL,
+                                  0,
+                                  false);
+          break;
+
+        default:
+          LOG_W(NAS, "PDU session %d: Unknown rule operation code %d for rule %d\n", sm_header.pdu_session_id, rule->oc, rule->id);
+          break;
+      }
+    }
+  }
+
+  if (msg.sess_ambr_present) {
+    LOG_I(NAS, "PDU session %d: Session-AMBR updated\n", sm_header.pdu_session_id);
+  }
+
+  if (msg.cause_present) {
+    LOG_I(NAS, "PDU session %d: 5GSM cause: 0x%02x\n", sm_header.pdu_session_id, msg.cause);
+  }
+
+  // Send PDU Session Modification Complete response
+  as_nas_info_t response_msg = {0};
+  generatePduSessionModificationComplete(nas, &response_msg, sm_header.pdu_session_id, sm_header.pti);
+  send_nas_uplink_data_req(nas, &response_msg);
+  LOG_I(NAS, "Send NAS_UPLINK_DATA_REQ message(PduSessionModificationComplete)\n");
 }
 
 /**
  * @brief Handle DL NAS Transport and process piggybacked 5GSM messages
  */
-void handleDownlinkNASTransport(const nr_ue_nas_t *nas, uint8_t * pdu_buffer, int pdu_length, int instance)
+void handleDownlinkNASTransport(nr_ue_nas_t *nas, uint8_t *pdu_buffer, int pdu_length)
 {
   if (pdu_length < 17) {
     LOG_E(NAS, "Received DL NAS Transport message too short (%d)\n", pdu_length);
@@ -1783,7 +2211,10 @@ void handleDownlinkNASTransport(const nr_ue_nas_t *nas, uint8_t * pdu_buffer, in
   uint8_t msg_type = *(pdu_buffer + 16);
   if (msg_type == FGS_PDU_SESSION_ESTABLISHMENT_ACC) {
     LOG_A(NAS, "Received PDU Session Establishment Accept in DL NAS Transport\n");
-    handle_pdu_session_accept(nas, pdu_buffer, pdu_length, instance);
+    handle_pdu_session_accept(nas, pdu_buffer, pdu_length);
+  } else if (msg_type == FGS_PDU_SESSION_MODIFICATION_COMMAND) {
+    LOG_A(NAS, "Received PDU Session Modification Command in DL NAS Transport\n");
+    handle_pdu_session_modification_command(nas, pdu_buffer, pdu_length);
   } else {
     LOG_E(NAS, "Received unexpected message in DLinformationTransfer %d\n", msg_type);
   }
@@ -1898,6 +2329,9 @@ static void generatePduSessionEstablishRequest(nr_ue_nas_t *nas, as_nas_info_t *
   size += (2 + req_length);
   mm_msg->pdusessionid = pdu_req->pdusession_id;
   mm_msg->requesttype = 1;
+  mm_msg->requesttype_present = true;
+  mm_msg->snssai_present = true;
+  mm_msg->dnn_present = true;
   size += 3;
   const bool has_nssai_sd = pdu_req->sd != 0xffffff; // 0xffffff means "no SD", TS 23.003
   const size_t nssai_len = has_nssai_sd ? 4 : 1;
@@ -1956,16 +2390,6 @@ static void generatePduSessionEstablishRequest(nr_ue_nas_t *nas, as_nas_info_t *
   }
 }
 
-static void send_nas_uplink_data_req(nr_ue_nas_t *nas, const as_nas_info_t *initial_nas_msg)
-{
-  MessageDef *msg = itti_alloc_new_message(TASK_NAS_NRUE, nas->UE_id, NAS_UPLINK_DATA_REQ);
-  ul_info_transfer_req_t *req = &NAS_UPLINK_DATA_REQ(msg);
-  req->UEid = nas->UE_id;
-  req->nasMsg.nas_data = (uint8_t *)initial_nas_msg->nas_data;
-  req->nasMsg.length = initial_nas_msg->length;
-  itti_send_msg_to_task(TASK_RRC_NRUE, nas->UE_id, msg);
-}
-
 /** Send initial NAS to RRC as NAS_INITIAL_UL_TRANSFER_REQ (e.g. paging Service Request, TS 24.501 §5.6.1).
  *  RRC buffers for RRCSetupComplete dedicatedNAS when no SRB (TS 38.331 §5.3.3.4). */
 static void send_nas_initial_ul_transfer_req(nr_ue_nas_t *nas, const as_nas_info_t *initial_nas_msg)
@@ -1976,6 +2400,46 @@ static void send_nas_initial_ul_transfer_req(nr_ue_nas_t *nas, const as_nas_info
   req->nasMsg.nas_data = (uint8_t *)initial_nas_msg->nas_data;
   req->nasMsg.length = initial_nas_msg->length;
   itti_send_msg_to_task(TASK_RRC_NRUE, nas->UE_id, msg);
+}
+
+/** @brief Initiate Service Request and send it as initial NAS UL to RRC
+ * Used for MT paging and MO UL-data indication */
+static bool initiate_service_request(nr_ue_nas_t *nas, bool mo_ul_data)
+{
+  if (!nas->guti) {
+    LOG_W(NAS, "[UE %ld] no GUTI available, cannot generate Service Request\n", nas->UE_id);
+    return false;
+  }
+
+  /* TS 24.501 §5.6.1.1.2: while the service request procedure is ongoing the UE
+   * shall not initiate another 5GMM procedure (5GMM-SERVICE-REQUEST-INITIATED state) */
+  if (nas->fiveGMM_state == FGS_SERVICE_REQUEST_INITIATED) {
+    LOG_D(NAS, "[UE %ld] Service Request already pending, ignore\n", nas->UE_id);
+    return false;
+  }
+
+  if (nas->fiveGMM_state != FGS_REGISTERED) {
+    LOG_W(NAS, "[UE %ld] UE not in 5GMM-REGISTERED (state=%d), cannot generate Service Request\n", nas->UE_id, nas->fiveGMM_state);
+    return false;
+  }
+
+  /* If UE is 5GMM-CONNECTED, Service Request is not needed (TS 24.501 §5.6.2.2.1) */
+  if (nas->fiveGMM_mode != FGS_IDLE) {
+    LOG_W(NAS, "[UE %ld] UE already in 5GMM-CONNECTED (mode=%d), dropping Service Request\n", nas->UE_id, nas->fiveGMM_mode);
+    return false;
+  }
+
+  as_nas_info_t initialNasMsg = {0};
+  generateServiceRequest(&initialNasMsg, nas, mo_ul_data);
+  if (initialNasMsg.length <= 0) {
+    LOG_E(NAS, "[UE %ld] Failed to generate Service Request\n", nas->UE_id);
+    return false;
+  }
+  /* TS 24.501 §5.6.1.2: send SERVICE REQUEST, enter 5GMM-SERVICE-REQUEST-INITIATED (§5.1.3.2.1.2.6) */
+  nas->fiveGMM_state = FGS_SERVICE_REQUEST_INITIATED;
+  send_nas_initial_ul_transfer_req(nas, &initialNasMsg);
+  LOG_I(NAS, "[UE %ld] Service Request (%u B) sent to RRC (NAS_INITIAL_UL_TRANSFER_REQ)\n", nas->UE_id, initialNasMsg.length);
+  return true;
 }
 
 static void send_nas_detach_req(nr_ue_nas_t *nas, bool wait_release)
@@ -2115,6 +2579,57 @@ static void handle_registration_accept(nr_ue_nas_t *nas, const uint8_t *pdu_buff
   free_fgmm_registration_accept(&msg);
 }
 
+/** @brief Configuration Update Command (24.501 5.4.4): take over a new 5G-GUTI and send Configuration Update Complete
+ *  if the network requests an acknowledgement. Without the Complete, the AMF retransmits the command on T3555 expiry
+ *  and finally aborts the procedure. */
+static void handle_configuration_update_command(nr_ue_nas_t *nas,
+                                                as_nas_info_t *initialNasMsg,
+                                                const uint8_t *pdu_buffer,
+                                                uint32_t msg_length)
+{
+  const uint8_t *end = pdu_buffer + msg_length;
+  // security protected header
+  if (msg_length > 1 && pdu_buffer[1] != PLAIN_5GS_MSG) {
+    fgs_nas_message_security_header_t sp_header = {0};
+    int decoded = decode_5gs_security_protected_header(&sp_header, pdu_buffer, msg_length);
+    if (decoded <= 0) {
+      LOG_E(NAS, "Configuration Update Command: failed to decode the security protected header\n");
+      return;
+    }
+    pdu_buffer += decoded;
+  }
+  // plain header
+  fgmm_msg_header_t mm_header = {0};
+  int decoded = decode_5gmm_msg_header(&mm_header, pdu_buffer, end - pdu_buffer);
+  if (decoded <= 0 || mm_header.message_type != FGS_CONFIGURATION_UPDATE_COMMAND) {
+    LOG_E(NAS, "Configuration Update Command: failed to decode the 5GMM header\n");
+    return;
+  }
+  pdu_buffer += decoded;
+  // plain payload
+  const byte_array_t ba = {.buf = (uint8_t *)pdu_buffer, .len = end - pdu_buffer};
+  fgmm_configuration_update_command_t msg = {0};
+  if (decode_fgmm_configuration_update_command(&msg, &ba) < 0) {
+    LOG_E(NAS, "Failed to decode the Configuration Update Command\n");
+    free_fgmm_configuration_update_command(&msg);
+    return;
+  }
+  if (msg.guti) {
+    free(nas->guti);
+    process_guti(&msg.guti->guti, nas);
+    send_nas_5gmm_ind(nas->UE_id, nas->guti);
+  }
+  LOG_I(NAS,
+        "Configuration Update Command: acknowledgement %srequested%s\n",
+        msg.ack_requested ? "" : "not ",
+        msg.registration_requested ? ", registration requested" : "");
+  if (msg.registration_requested)
+    LOG_W(NAS, "registration requested by the network in Configuration Update Command: not supported\n");
+  if (msg.ack_requested)
+    generateConfigurationUpdateComplete(nas, initialNasMsg);
+  free_fgmm_configuration_update_command(&msg);
+}
+
 /* 3GPP TS 24.008 10.5.7.3 GPRS Timer */
 static int process_gprs_timer(gprs_timer_t *timer)
 {
@@ -2142,6 +2657,17 @@ static int process_gprs_timer(gprs_timer_t *timer)
   return timer->value * factor;
 }
 
+/** @brief Abort an ongoing Service Request and return to 5GMM-REGISTERED
+ * When fiveGMM_state is 5GMM-SERVICE-REQUEST-INITIATED, set it to 5GMM-REGISTERED
+ * (TS 24.501 clause 5.6.1.5 Service Reject, clause 5.6.1.7 abnormal cases)
+ * @note Does not stop T3517 (not implemented yet) */
+static void abort_service_request(nr_ue_nas_t *nas)
+{
+  DevAssert(nas != NULL);
+  if (nas->fiveGMM_state == FGS_SERVICE_REQUEST_INITIATED)
+    nas->fiveGMM_state = FGS_REGISTERED;
+}
+
 static void handle_service_accept(nr_ue_nas_t *nas, const byte_array_t *buffer)
 {
   LOG_I(NAS, "Received NAS Service Accept message\n");
@@ -2158,20 +2684,51 @@ static void handle_service_accept(nr_ue_nas_t *nas, const byte_array_t *buffer)
           "Received PDU Session %d reactivation result error cause %s\n",
           msg.cause->pdu_session_id,
           print_info(msg.cause->cause, cause_text_info, sizeofArray(cause_text_info)));
+  send_nas_tun_req_action(nas, NAS_TUN_START_USER_PLANE);
 }
 
 static void handle_service_reject(nr_ue_nas_t *nas, const byte_array_t *buffer)
 {
-  /* TS 24.501 §5.6.1.5: abort service request: enter 5GMM-REGISTERED */
-  if (nas->fiveGMM_state == FGS_SERVICE_REQUEST_INITIATED)
-    nas->fiveGMM_state = FGS_REGISTERED;
+  abort_service_request(nas);
+  /* If still 5GMM-IDLE (MO path stopped them for SR), restart idle TUN listeners */
+  if (nas->fiveGMM_mode == FGS_IDLE)
+    send_nas_tun_req_action(nas, NAS_TUN_START_IDLE_LISTENER);
+  // The buffer is the whole NAS PDU: skip the security protected header, if any, and the 5GMM header.
+  uint8_t *pdu = buffer->buf;
+  const uint8_t *end = buffer->buf + buffer->len;
+  if (buffer->len > 1 && pdu[1] != PLAIN_5GS_MSG) {
+    fgs_nas_message_security_header_t sp_header = {0};
+    const int decoded = decode_5gs_security_protected_header(&sp_header, pdu, end - pdu);
+    if (decoded < 0) {
+      LOG_E(NAS, "Service Reject: failed to decode security protected header\n");
+      return;
+    }
+    pdu += decoded;
+  }
+  fgmm_msg_header_t mm_header = {0};
+  const int decoded = decode_5gmm_msg_header(&mm_header, pdu, end - pdu);
+  if (decoded < 0) {
+    LOG_E(NAS, "Service Reject: failed to decode NAS message header\n");
+    return;
+  }
+  pdu += decoded;
+  const byte_array_t ba = {.buf = pdu, .len = end - pdu};
   fgs_service_reject_msg_t msg = {0};
-  decode_fgs_service_reject(&msg, buffer);
+  if (decode_fgs_service_reject(&msg, &ba) < 0) {
+    LOG_E(NAS, "Service Reject: failed to decode NAS message body\n");
+    return;
+  }
   // Extract timer t3448 in seconds (optional IE)
   nas->t3448 = process_gprs_timer(msg.t3448);
   // Extract timer t3446 in seconds (optional IE)
   nas->t3446 = process_gprs_timer(msg.t3446);
-  LOG_E(NAS, "Received NAS Service Reject message with cause %s\n", fgmm_cause_s[msg.cause].text);
+  LOG_E(NAS, "Received NAS Service Reject message with cause %s\n", print_info(msg.cause, fgmm_cause_s, sizeofArray(fgmm_cause_s)));
+  /* Retrying the Service Request would loop forever, and re-registering is not supported:
+   * terminate as after a Registration Reject. */
+  LOG_E(NAS, "Service Reject: cannot connect, exiting\n");
+  nas->fiveGMM_state = FGS_DEREGISTERED;
+  nas->termination_procedure = true;
+  send_nas_detach_req(nas, false);
 }
 
 /** @brief Handle Registration Reject (8.2.7 / 5.5.1.2.5 of 3GPP TS 24.501)
@@ -2286,62 +2843,25 @@ void *nas_nrue(void *args_p)
         }
 
         /** Paging for 5GS services (TS 24.501 §5.6.2.2.1) and
-         *  network-triggered Service Request (TS 23.502 §4.2.3.3 step 6):
-         *  - Upon reception of a paging indication the UE shall,
-         *    when 5GMM‑REGISTERED and in 5GMM‑IDLE without suspend indication,
-         *    initiate a Service Request over 3GPP access.
-         *
-         * This implementation currently enforces:
-         *  1. UE has GUTI
-         *  2. UE is 5GMM-REGISTERED
-         *  3. UE is 5GMM-IDLE
+         *  network-triggered Service Request (TS 23.502 §4.2.3.3 step 6)
+         *  Upon reception of a paging indication the UE shall,
+         *  when 5GMM-REGISTERED and in 5GMM-IDLE without suspend indication,
+         *  initiate a Service Request over 3GPP access
          *
          * TODO (future work):
-         *  - Implement T3346 and stop it here if running.
+         *  - Implement T3346 and stop it here if running
          *  - Add explicit "suspend indication" handling for the 5GMM-IDLE-with-suspend case
-         *    as per TS 24.501 §5.6.2.2.1 ("proceed as specified in subclause 5.3.1.5"). */
-        if (!nas->guti) {
-          LOG_W(NAS, "[UE %ld] Paging received but no GUTI available, cannot generate Service Request\n", nas->UE_id);
-          break;
-        }
+         *    as per TS 24.501 §5.6.2.2.1 ("proceed as specified in subclause 5.3.1.5") */
+        LOG_I(NAS, "[UE %ld] Paging: initiate Service Request\n", nas->UE_id);
+        initiate_service_request(nas, false);
+        break;
+      }
 
-        /* TS 24.501 §5.6.1.1.2: while the service request procedure is ongoing the UE
-         * shall not initiate another 5GMM procedure (5GMM-SERVICE-REQUEST-INITIATED state). */
-        if (nas->fiveGMM_state == FGS_SERVICE_REQUEST_INITIATED) {
-          LOG_W(NAS, "[UE %ld] Paging ignored: Service Request already pending\n", nas->UE_id);
-          break;
-        }
-
-        if (nas->fiveGMM_state != FGS_REGISTERED) {
-          LOG_W(NAS,
-                "[UE %ld] Paging received but UE not in 5GMM-REGISTERED state (state=%d), cannot generate Service Request\n",
-                nas->UE_id,
-                nas->fiveGMM_state);
-          break;
-        }
-
-        if (nas->fiveGMM_mode != FGS_IDLE) {
-          // If UE is 5GMM-CONNECTED, Service Request is not needed as connection already exists (TS 24.501 §5.6.2.2.1)
-          LOG_W(NAS,
-                "[UE %ld] Paging received but UE already in 5GMM-CONNECTED (mode=%d), dropping Service Request\n",
-                nas->UE_id,
-                nas->fiveGMM_mode);
-          break;
-        }
-
-        as_nas_info_t initialNasMsg = {0};
-        generateServiceRequest(&initialNasMsg, nas);
-        if (initialNasMsg.length <= 0) {
-          LOG_E(NAS, "[UE %ld] Failed to generate Service Request after paging\n", nas->UE_id);
-          break;
-        }
-        /* TS 24.501 §5.6.1.2: send SERVICE REQUEST, enter 5GMM-SERVICE-REQUEST-INITIATED (§5.1.3.2.1.2.6) */
-        nas->fiveGMM_state = FGS_SERVICE_REQUEST_INITIATED;
-        send_nas_initial_ul_transfer_req(nas, &initialNasMsg);
-        LOG_I(NAS,
-              "[UE %ld] Paging: Service Request (%u B) sent to RRC (NAS_INITIAL_UL_TRANSFER_REQ)\n",
-              nas->UE_id,
-              (unsigned)initialNasMsg.length);
+      case NAS_MO_UL_DATA_IND: {
+        /** MO Service Request for pending UL user data (TS 24.501 clause 5.6.1 case d)
+         * initiate Service Request and include Uplink data status */
+        LOG_D(NAS, "[UE %ld] MO UL data: request Service Request\n", nas->UE_id);
+        initiate_service_request(nas, true);
         break;
       }
 
@@ -2390,9 +2910,11 @@ void *nas_nrue(void *args_p)
         if (msg_type == FGS_REGISTRATION_ACCEPT) {
           handle_registration_accept(nas, ba.buf, ba.len);
         } else if (msg_type == FGS_PDU_SESSION_ESTABLISHMENT_ACC) {
-          handle_pdu_session_accept(nas, ba.buf, ba.len, nas->UE_id);
+          handle_pdu_session_accept(nas, ba.buf, ba.len);
         } else if (msg_type == FGS_SERVICE_ACCEPT) {
           handle_service_accept(nas, &ba);
+        } else if (msg_type == FGS_PDU_SESSION_MODIFICATION_COMMAND) {
+          handle_pdu_session_modification_command(nas, ba.buf, ba.len);
         }
 
         // Free NAS buffer memory after use (coming from RRC)
@@ -2405,18 +2927,25 @@ void *nas_nrue(void *args_p)
               nas->UE_id, ITTI_MSG_NAME (msg_p), nr_release_cause_desc[NR_NAS_CONN_RELEASE_IND (msg_p).cause]);
         /* In N1 mode, upon indication from lower layers that the access stratum connection has been released,
            the UE shall enter 5GMM-IDLE mode and consider the N1 NAS signalling connection released (TS 24.501 §5.3.1.3).
-           If SR incomplete (5GMM-SERVICE-REQUEST-INITIATED) §5.6.1.7 l): abort SR, enter 5GMM-REGISTERED (TODO: stop T3517). */
-        if (nas->fiveGMM_state == FGS_SERVICE_REQUEST_INITIATED)
-          nas->fiveGMM_state = FGS_REGISTERED;
+           If SR incomplete (5GMM-SERVICE-REQUEST-INITIATED) §5.6.1.7 l): abort SR, enter 5GMM-REGISTERED */
+        abort_service_request(nas);
         nas->fiveGMM_mode = FGS_IDLE;
         // TODO handle connection release
-        if (nas->termination_procedure) {
-          /* the following is not clean, but probably necessary: we need to give
-           * time to RLC to Ack the SRB1 PDU which contained the RRC release
-           * message. Hence, we just below wait some time, before finally
-           * unblocking the nr-uesoftmodem, which will terminate the process. */
-          usleep(100000);
-          itti_wait_tasks_unblock(); /* will unblock ITTI to stop nr-uesoftmodem */
+        if (nas->termination_procedure && !nas->terminated) {
+          nas->terminated = true;
+          /* several UEs can run in one process: stop it only when all of them terminated,
+             one UE rejected by the network must not stop the others */
+          static int nb_terminated = 0;
+          if (__atomic_add_fetch(&nb_terminated, 1, __ATOMIC_SEQ_CST) == NB_UE_INST) {
+            /* the following is not clean, but probably necessary: we need to give
+             * time to RLC to Ack the SRB1 PDU which contained the RRC release
+             * message. Hence, we just below wait some time, before finally
+             * unblocking the nr-uesoftmodem, which will terminate the process. */
+            usleep(100000);
+            itti_wait_tasks_unblock(); /* will unblock ITTI to stop nr-uesoftmodem */
+          } else {
+            LOG_W(NAS, "[UE %ld] terminated, %d/%d UEs of the process terminated\n", nas->UE_id, nb_terminated, NB_UE_INST);
+          }
         }
         break;
       }
@@ -2481,7 +3010,7 @@ void *nas_nrue(void *args_p)
             handle_security_mode_command(nas, &initialNasMsg, pdu_buffer, pdu_length);
             break;
           case FGS_DOWNLINK_NAS_TRANSPORT:
-            handleDownlinkNASTransport(nas, pdu_buffer, pdu_length, nas->UE_id);
+            handleDownlinkNASTransport(nas, pdu_buffer, pdu_length);
             break;
           case FGS_REGISTRATION_ACCEPT:
             handle_registration_accept(nas, pdu_buffer, pdu_length);
@@ -2492,10 +3021,13 @@ void *nas_nrue(void *args_p)
             nas->fiveGMM_state = FGS_DEREGISTERED;
             break;
           case FGS_PDU_SESSION_ESTABLISHMENT_ACC:
-            handle_pdu_session_accept(nas, pdu_buffer, pdu_length, nas->UE_id);
+            handle_pdu_session_accept(nas, pdu_buffer, pdu_length);
             break;
           case FGS_PDU_SESSION_ESTABLISHMENT_REJ:
             LOG_E(NAS, "Received PDU Session Establishment reject\n");
+            break;
+          case FGS_PDU_SESSION_MODIFICATION_COMMAND:
+            handle_pdu_session_modification_command(nas, pdu_buffer, pdu_length);
             break;
           case FGS_REGISTRATION_REJECT:
             handle_registration_reject(nas, &buffer);
@@ -2504,6 +3036,10 @@ void *nas_nrue(void *args_p)
             handle_service_accept(nas, &buffer);
             break;
           }
+
+          case FGS_CONFIGURATION_UPDATE_COMMAND:
+            handle_configuration_update_command(nas, &initialNasMsg, pdu_buffer, pdu_length);
+            break;
 
           case FGS_SERVICE_REJECT: {
             byte_array_t buffer = {.buf = pdu_buffer, .len = pdu_length};
@@ -2526,9 +3062,14 @@ void *nas_nrue(void *args_p)
         const int pdu_session_id = DEFAULT_NOS1_PDU_ID;
         const char *ip = "10.0.1.2";
         const int qfi = 7;
-        const bool is_default = true;
-        set_qfi(qfi, pdu_session_id, nas->UE_id);
-        create_ue_ip_if(ip, NULL, nas->UE_id, pdu_session_id, is_default);
+        AssertFatal(pdu_session_id > 0 && pdu_session_id < MAX_NUM_PSI, "invalid PDU session ID %d\n", pdu_session_id);
+        nas_ue_pdu_tun_t *t = &nas->pdu_tun[pdu_session_id];
+        nr_ue_tun_store_qfi(t, qfi);
+        tuntap_generate_ue_ifname(t->ifname, IFF_TUN, nas->UE_id, -1);
+        nr_ue_tun_create_ip_if(t, ip, "255.255.255.0", NULL);
+        DevAssert(t->sock >= 0);
+        nas->psi_status[pdu_session_id] = PDU_SESSION_ACTIVE;
+        send_nas_tun_req(nas, pdu_session_id);
         break;
       }
 

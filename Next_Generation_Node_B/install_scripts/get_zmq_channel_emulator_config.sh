@@ -36,7 +36,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" >/dev/null 2>&1 && pwd)"
 PARENT_DIR=$(dirname "$SCRIPT_DIR")
 
 usage() {
-    echo "Usage: $0 {--channel-emulator-file|--cells|--ues|--listen-ports|--cell NUMBER|--ue NUMBER}"
+    echo "Usage: $0 {--channel-emulator-file|--pids|--cells|--ues|--listen-ports|--cell NUMBER|--ue NUMBER}"
 }
 
 if [ $# -lt 1 ]; then
@@ -67,6 +67,25 @@ OpenAirInterface_UE)
     exit 1
     ;;
 esac
+
+if [ "$1" = "--pids" ] && [ "$#" -eq 1 ]; then
+    EMULATOR_DIR=$(realpath -m "$(dirname "$CHANNEL_EMULATOR_FILE")")
+    NETWORK_NAMESPACE=$(readlink /proc/self/ns/net)
+    while read -r PID; do
+        mapfile -d '' -t COMMAND 2>/dev/null <"/proc/$PID/cmdline" || continue
+        FILE=${COMMAND[1]:-}
+        if [[ ${FILE##*/} != zmq_channel_emulator.py && ${FILE##*/} != multi_ue_scenario.py ]]; then
+            continue
+        fi
+        [[ "$FILE" = /* ]] || FILE="/proc/$PID/cwd/$FILE"
+        if [ "$(realpath -m "$(dirname "$FILE")")" = "$EMULATOR_DIR" ] &&
+            [ "$(readlink "/proc/$PID/ns/net" 2>/dev/null)" = "$NETWORK_NAMESPACE" ]; then
+            printf '%s\n' "$PID"
+        fi
+    done < <(pgrep -x 'python3(\.[0-9]+)?')
+    exit 0
+fi
+
 if [ ! -f "$CHANNEL_EMULATOR_FILE" ]; then
     echo "ERROR: ZeroMQ channel emulator configuration not found. Run generate_configurations.sh first." >&2
     exit 1

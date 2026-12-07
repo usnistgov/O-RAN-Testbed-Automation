@@ -61,7 +61,7 @@ if echo "$OUTPUT" | grep -iq "EXPKEYSIG"; then
             FILES_LIST=""
             for FILE in /etc/apt/sources.list.d/*.list; do
                 # Now we need to grep $KEY or grep $KEYRING_PATH exists in the file contents
-                if grep -q "$KEY" "$FILE" || grep -q "$KEYRING_PATH" "$FILE"; then
+                if grep -Fq -- "$KEY" "$FILE" || { [ -n "$KEYRING_PATH" ] && grep -Fq -- "$KEYRING_PATH" "$FILE"; }; then
                     FILES_LIST="$FILES_LIST $FILE"
                 fi
             done

@@ -200,11 +200,6 @@ fi
 if [ ! -d "open5gs" ]; then
     echo "Cloning Open5GS..."
     ./install_scripts/git_clone.sh https://github.com/open5gs/open5gs.git
-
-    # Patch mongoc_collection_count removal in MongoDB 2.0+ (Ubuntu 26.04)
-    sed -i 's/mongoc_collection_count(/mongoc_collection_count_documents(/g' open5gs/tests/common/context.c
-    sed -i 's/mongoc_collection_count (/mongoc_collection_count_documents (/g' open5gs/tests/common/context.c
-    sed -i 's/collection, MONGOC_QUERY_NONE, key, 0, 0, NULL, &error/collection, key, NULL, NULL, NULL, \&error/g' open5gs/tests/common/context.c
 fi
 
 cd "$SCRIPT_DIR/open5gs"

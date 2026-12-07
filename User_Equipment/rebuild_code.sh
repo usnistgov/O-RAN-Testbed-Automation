@@ -32,7 +32,6 @@
 set -e
 
 DEBUG_SYMBOLS=false
-RUN_TESTS=false
 
 APTVARS="NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive"
 if ! command -v realpath &>/dev/null; then
@@ -66,22 +65,13 @@ cd build
 
 SUPPRESS_WARNINGS="-Wno-error=array-bounds -Wno-error=unused-but-set-variable -Wno-error=unused-function -Wno-error=unused-parameter -Wno-error=unused-result -Wno-error=unused-variable -Wno-error=all -Wno-return-type"
 
-CMAKE_FLAGS="-DENABLE_WERROR=OFF"
+CMAKE_FLAGS="-DENABLE_WERROR=OFF -DBUILD_TESTING=OFF"
 if [[ "$DEBUG_SYMBOLS" == "true" ]]; then
     CMAKE_FLAGS="$CMAKE_FLAGS -DCMAKE_BUILD_TYPE=Debug"
 fi
 
-if [[ "$RUN_TESTS" == "true" ]]; then
-    CMAKE_FLAGS="$CMAKE_FLAGS -DBUILD_TESTING=ON"
-else
-    CMAKE_FLAGS="$CMAKE_FLAGS -DBUILD_TESTING=OFF"
-fi
-
 cmake .. -DCMAKE_CXX_FLAGS="$SUPPRESS_WARNINGS" $CMAKE_FLAGS
 cmake --build . -j"$(nproc)"
-if [[ "$RUN_TESTS" == "true" ]]; then
-    ctest -j"$(nproc)"
-fi
 sudo cmake --install .
 sudo ldconfig
 

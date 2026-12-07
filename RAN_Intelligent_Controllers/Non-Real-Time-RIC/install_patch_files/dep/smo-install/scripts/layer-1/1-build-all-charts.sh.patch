@@ -1,0 +1,16 @@
+diff --git a/smo-install/scripts/layer-1/1-build-all-charts.sh b/smo-install/scripts/layer-1/1-build-all-charts.sh
+index f077401..b8b7ac9 100755
+--- a/smo-install/scripts/layer-1/1-build-all-charts.sh
++++ b/smo-install/scripts/layer-1/1-build-all-charts.sh
+@@ -34,8 +34,8 @@ if helm repo list | awk '{print $1}' | grep -w -q "local"; then
+ else
+     echo "Helm repo 'local' does not exist. Adding it ..."
+-    helm repo add local http://localhost:18080
++    helm repo add local http://localhost:18080 || exit 1
+ fi
+
+-../sub-scripts/build-onap.sh
+-../sub-scripts/build-oran.sh
++../sub-scripts/build-onap.sh || exit 1
++../sub-scripts/build-oran.sh || exit 1
+ ../sub-scripts/build-tests.sh

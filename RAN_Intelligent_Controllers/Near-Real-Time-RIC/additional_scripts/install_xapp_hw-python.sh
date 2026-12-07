@@ -41,10 +41,6 @@ SCRIPT_DIR=$(dirname "$(realpath "$0")")
 PARENT_DIR=$(dirname "$SCRIPT_DIR")
 cd "$PARENT_DIR"
 
-# Run a sudo command every minute to ensure script execution without user interaction
-./install_scripts/start_sudo_refresh.sh
-trap './install_scripts/stop_sudo_refresh.sh 2>/dev/null || true' EXIT
-
 if [ "$CHART_REPO_URL" != "http://0.0.0.0:8090" ]; then
     echo "Registering the Chart Museum URL..."
     ./install_scripts/register_chart_museum_url.sh
@@ -103,17 +99,36 @@ if [ -z "$FIXED_DOCKER_PERMS" ]; then
     fi
 fi
 
-if [ ! -f hw-python.tar ]; then
-    docker build --network host -t 127.0.0.1:80/hw-python:latest .
+# Run a sudo command every minute to ensure script execution without user interaction
+"$PARENT_DIR/install_scripts/start_sudo_refresh.sh"
+trap '"$PARENT_DIR/install_scripts/stop_sudo_refresh.sh" 2>/dev/null || true' EXIT
+
+if ! git apply --reverse --check "$PARENT_DIR/install_patch_files/xApps/hw-python/node_inventory.patch" 2>/dev/null; then
+    git apply --verbose "$PARENT_DIR/install_patch_files/xApps/hw-python/node_inventory.patch"
+fi
+
+BUILD_ARGS=()
+IMPORT_ARGS=()
+case "$(uname -m)" in
+aarch64 | arm64)
+    "$PARENT_DIR/install_scripts/ensure_amd64_emulation.sh"
+    BUILD_ARGS=(--platform linux/amd64)
+    IMPORT_ARGS=(--platform linux/amd64)
+    ;;
+esac
+
+if [ ! -f hw-python.tar ] || [ src/manager/SdlManager.py -nt hw-python.tar ] || [ src/manager/SubscriptionManager.py -nt hw-python.tar ]; then
+    docker build "${BUILD_ARGS[@]}" --network host -t 127.0.0.1:80/hw-python:latest .
+
     docker save -o hw-python.tar 127.0.0.1:80/hw-python:latest
     sudo chmod 755 hw-python.tar
     sudo chown "${SUDO_USER:-$USER}" hw-python.tar
 
-    # Import the image into the containerd container runtime
-    sudo ctr -n=k8s.io image import hw-python.tar
 else
     echo "Hello World Python xApp (hw-python) is already built, skipping."
 fi
+
+sudo ctr -n=k8s.io image import "${IMPORT_ARGS[@]}" hw-python.tar
 
 echo "Onboarding the Hello World Python xApp (hw-python)..."
 OUTPUT=$(sudo dms_cli onboard ./init/config-file_updated.json ./init/schema.json)

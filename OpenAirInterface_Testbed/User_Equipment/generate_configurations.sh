@@ -51,8 +51,8 @@ if [ $# -eq 1 ] && { [ "$1" = "-h" ] || [ "$1" = "--help" ]; }; then
     exit 0
 fi
 
-if [ ! -x "openairinterface5g/cmake_targets/ran_build/build/nr-uesoftmodem" ]; then
-    echo "ERROR: The Duranta OpenAirInterface UE is not installed." >&2
+if [ ! -f "openairinterface5g/cmake_targets/ran_build/build/nr-uesoftmodem" ]; then
+    echo "ERROR: Duranta OpenAirInterface UE is not installed." >&2
     exit 1
 fi
 

@@ -51,7 +51,7 @@ fi
 UE_NAMESPACE="ue$UE_NUMBER"
 
 # Give the UE its own network namespace and configure it to access the host network
-NETWORK_INTERFACE=$(ip route | grep default | awk '{print $5}')
+NETWORK_INTERFACE=$(ip -4 route show default | awk 'NR == 1 {print $5}')
 
 UE_HOST_IP=$(./get_ue_namespace_ip.sh host "$UE_NUMBER")
 UE_NS_IP=$(./get_ue_namespace_ip.sh ue "$UE_NUMBER")
@@ -79,14 +79,23 @@ sudo ip link set "v-eth$UE_NUMBER" up
 sudo ip route replace "$UE_SUBNET_ID/$UE_PREFIX_LENGTH" dev "v-eth$UE_NUMBER" src "$UE_HOST_IP"
 
 # Configure NAT to masquerade traffic and allow forwarding
-if ! sudo iptables -t nat -C POSTROUTING -s "$UE_SUBNET_ID/$UE_PREFIX_LENGTH" -o "$NETWORK_INTERFACE" -j MASQUERADE 2>/dev/null; then
-    sudo iptables -t nat -A POSTROUTING -s "$UE_SUBNET_ID/$UE_PREFIX_LENGTH" -o "$NETWORK_INTERFACE" -j MASQUERADE
+if [[ -n "$NETWORK_INTERFACE" ]]; then
+    if ! sudo iptables -t nat -C POSTROUTING -s "$UE_SUBNET_ID/$UE_PREFIX_LENGTH" -o "$NETWORK_INTERFACE" -j MASQUERADE 2>/dev/null; then
+        sudo iptables -t nat -A POSTROUTING -s "$UE_SUBNET_ID/$UE_PREFIX_LENGTH" -o "$NETWORK_INTERFACE" -j MASQUERADE
+    fi
+    if ! sudo iptables -C FORWARD -i "$NETWORK_INTERFACE" -o "v-eth$UE_NUMBER" -j ACCEPT 2>/dev/null; then
+        sudo iptables -A FORWARD -i "$NETWORK_INTERFACE" -o "v-eth$UE_NUMBER" -j ACCEPT
+    fi
+    if ! sudo iptables -C FORWARD -o "$NETWORK_INTERFACE" -i "v-eth$UE_NUMBER" -j ACCEPT 2>/dev/null; then
+        sudo iptables -A FORWARD -o "$NETWORK_INTERFACE" -i "v-eth$UE_NUMBER" -j ACCEPT
+    fi
+else
+    echo "No default network interface found; skipping NAT and external forwarding."
 fi
-if ! sudo iptables -C FORWARD -i "$NETWORK_INTERFACE" -o "v-eth$UE_NUMBER" -j ACCEPT 2>/dev/null; then
-    sudo iptables -A FORWARD -i "$NETWORK_INTERFACE" -o "v-eth$UE_NUMBER" -j ACCEPT
-fi
-if ! sudo iptables -C FORWARD -o "$NETWORK_INTERFACE" -i "v-eth$UE_NUMBER" -j ACCEPT 2>/dev/null; then
-    sudo iptables -A FORWARD -o "$NETWORK_INTERFACE" -i "v-eth$UE_NUMBER" -j ACCEPT
+
+# If firewalld is active trust this veth so it doesn't ICMP-reject UE-host traffic
+if command -v firewall-cmd &>/dev/null && sudo firewall-cmd --state &>/dev/null; then
+    sudo firewall-cmd --zone=trusted --add-interface="v-eth$UE_NUMBER" &>/dev/null || true
 fi
 
 # Configure namespace side interface

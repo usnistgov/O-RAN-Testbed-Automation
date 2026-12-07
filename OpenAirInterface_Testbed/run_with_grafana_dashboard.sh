@@ -33,10 +33,6 @@ set -e
 
 USE_SRSRAN_UE=false # Experimental
 USE_ZMQ_CHANNEL_EMULATOR=false
-SHOW_ZMQ_CHANNEL_EMULATOR_GUI=true
-if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
-    SHOW_ZMQ_CHANNEL_EMULATOR_GUI=false
-fi
 
 APTVARS="NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive"
 if ! command -v realpath &>/dev/null; then
@@ -89,7 +85,7 @@ if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
         UE_ZMQ_LIBRARY="$UE_DIRECTORY/openairinterface5g/cmake_targets/ran_build/build/liboai_zmqdevif.so"
     fi
     if [ ! -f "$GNB_ZMQ_LIBRARY" ] || [ ! -f "$UE_ZMQ_LIBRARY" ]; then
-        echo "ERROR: The Duranta gNodeB and selected UE must be built with ZeroMQ support."
+        echo "ERROR: Duranta gNodeB and selected UE must be built with ZeroMQ support."
         if [ ! -f "$GNB_ZMQ_LIBRARY" ]; then
             echo "Missing gNodeB library: $GNB_ZMQ_LIBRARY"
         fi
@@ -161,7 +157,7 @@ cd ../..
 echo
 echo -n "Waiting for AMF to be ready"
 attempt=0
-while ! ./5G_Core_Network/is_amf_ready.sh | grep -q "true"; do
+while ! "$SCRIPT_DIR/5G_Core_Network/is_amf_ready.sh" | grep -q "true"; do
     echo -n "."
     sleep 0.5
     attempt=$((attempt + 1))
@@ -175,7 +171,7 @@ echo -e "\nAMF is ready."
 cd Next_Generation_Node_B
 if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
     echo
-    ./install_scripts/run_zmq_channel_emulator.sh --show-ui "$SHOW_ZMQ_CHANNEL_EMULATOR_GUI"
+    ./install_scripts/run_zmq_channel_emulator.sh # --gui
     echo
     echo "Running DUs..."
     # The first DU ensures that the CU is ready (starting it)
@@ -216,7 +212,7 @@ if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
                 echo "DU $CELL_NUMBER did not start after 60 seconds, exiting..."
                 exit 1
             fi
-            if ! ./is_running.sh | grep -Eq "(^|[ (])du${CELL_NUMBER}([ )]|$)"; then
+            if ! "$SCRIPT_DIR/Next_Generation_Node_B/is_running.sh" | grep -Eq "(^|[ (])du${CELL_NUMBER}([ )]|$)"; then
                 echo "ERROR: Could not start DU $CELL_NUMBER. Check $LOG_FILE for more information."
                 exit 1
             fi
@@ -236,7 +232,7 @@ else
             echo "gNodeB did not start after 60 seconds, exiting..."
             exit 1
         fi
-        if ! ./is_running.sh | grep -q "^gNodeB: RUNNING"; then
+        if ! "$SCRIPT_DIR/Next_Generation_Node_B/is_running.sh" | grep -q "^gNodeB: RUNNING"; then
             echo "ERROR: Could not start gNodeB. Check $LOG_FILE for more information."
             exit 1
         fi
@@ -270,7 +266,7 @@ for UE_NUMBER in "${UE_NUMBERS[@]}"; do
             echo "UE $UE_NUMBER did not start after 120 seconds, exiting..."
             exit 1
         fi
-        if ! ./is_running.sh | grep -Eq "(^|[ (])ue${UE_NUMBER}([ )]|$)"; then
+        if ! "$SCRIPT_DIR/User_Equipment/is_running.sh" | grep -Eq "(^|[ (])ue${UE_NUMBER}([ )]|$)"; then
             echo "ERROR: Could not start UE $UE_NUMBER. Check $LOG_FILE for more information."
             exit 1
         fi

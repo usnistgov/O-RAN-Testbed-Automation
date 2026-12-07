@@ -53,9 +53,8 @@ if [[ "$CORE_TO_USE" != "open5gs" ]]; then
     exit $?
 fi
 
-IS_RUNNING=$(./is_running.sh)
 for service in mmed sgwcd smfd amfd sgwud upfd hssd pcrfd nrfd scpd ausfd udmd pcfd nssfd bsfd udrd; do
-    if ! echo "$IS_RUNNING" | grep -q "${service}: RUNNING"; then
+    if ! pgrep -x "open5gs-$service" >/dev/null; then
         echo false
         exit 0
     fi

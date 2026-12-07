@@ -1,0 +1,116 @@
+diff --git a/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_primitives.c b/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_primitives.c
+index 5e38161d6e..6a96dbade6 100644
+--- a/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_primitives.c
++++ b/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_primitives.c
+@@ -3219,7 +3219,8 @@ NR_UE_info_t *remove_connected_nr_ue(NR_UEs_t *UEs, rnti_t rnti)
+ }
+ 
+ /** @brief Transitions a UE from access list to connected list (i.e., the RA
+- * list to the "normal" UE context list. */
++ * list to the "normal" UE context list. Consumes UE on both success and
++ * failure; callers must not use it if this returns false. */
+ bool transition_ra_connected_nr_ue(gNB_MAC_INST *nr_mac, NR_UE_info_t *UE)
+ {
+   NR_UEs_t *UE_info = &nr_mac->UE_info;
+@@ -3233,7 +3234,16 @@ bool transition_ra_connected_nr_ue(gNB_MAC_INST *nr_mac, NR_UE_info_t *UE)
+ 
+   free_and_zero(UE->ra);
+ 
+-  return add_connected_nr_ue(nr_mac, UE);
++  if (add_connected_nr_ue(nr_mac, UE))
++    return true;
++
++  /* The UE has already left the RA list. */
++  rnti_t rnti = UE->rnti;
++  nr_mac_request_release_ue(nr_mac, UE);
++  du_remove_f1_ue_data(rnti);
++  nr_rlc_remove_ue(rnti);
++  release_nr_ue_inst(&UE_info->uid_allocator, UE);
++  return false;
+ }
+ 
+ /** @brief Add a UE to the list of UEs in * connected mode.
+@@ -3805,20 +3815,20 @@ void nr_mac_trigger_release_complete(gNB_MAC_INST *mac, int rnti)
+   // table. This can happen, e.g., on Msg.3 with C-RNTI, where we create a UE
+   // MAC context, decode the PDU, find the C-RNTI MAC CE, and then throw the
+   // newly created context away. See also in _nr_rx_sdu() and commit 93f59a3c6e56f
+-  if (!du_exists_f1_ue_data(rnti))
++  f1_ue_data_t ue_data;
++  if (!du_try_get_f1_ue_data(rnti, &ue_data))
+     return;
+ 
+-  // unlock the scheduler temporarily to prevent possible deadlocks with
+-  // du_remove_f1_ue_data() (and also while sending the message to RRC)
+-  NR_SCHED_UNLOCK(&mac->sched_lock);
+-  f1_ue_data_t ue_data = du_get_f1_ue_data(rnti);
++  // Remove the old mapping while the scheduler still owns this UE. Once the
++  // lock is dropped for the RRC callback, a late command must not see this
++  // mapping or remove a mapping for a later UE with the same RNTI.
++  du_remove_f1_ue_data(rnti);
+   f1ap_ue_context_rel_cplt_t complete = {
+     .gNB_CU_ue_id = ue_data.secondary_ue,
+     .gNB_DU_ue_id = rnti,
+   };
++  NR_SCHED_UNLOCK(&mac->sched_lock);
+   mac->mac_rrc.ue_context_release_complete(&complete);
+-
+-  du_remove_f1_ue_data(rnti);
+   NR_SCHED_LOCK(&mac->sched_lock);
+ }
+ 
+@@ -3898,6 +3908,8 @@ void nr_mac_update_timers(gNB_MAC_INST *mac, nr_cell_sched_t *cell)
+     // confirm the release to the CU, then remove the RLC and MAC contexts
+     if (to_release[i].send_complete)
+       nr_mac_trigger_release_complete(mac, to_release[i].rnti);
++    else
++      du_remove_f1_ue_data(to_release[i].rnti);
+     nr_mac_release_ue(mac, to_release[i].rnti);
+   }
+ }
+@@ -4283,11 +4295,11 @@ void nr_mac_reset_link_failure(NR_UE_sched_ctrl_t *sched_ctrl)
+  * does not know the UE, and we can safely remove it). */
+ bool nr_mac_request_release_ue(const gNB_MAC_INST *nrmac, NR_UE_info_t *UE)
+ {
+-  if (!du_exists_f1_ue_data(UE->rnti)) {
++  f1_ue_data_t ue_data;
++  if (!du_try_get_f1_ue_data(UE->rnti, &ue_data)) {
+     LOG_W(NR_MAC, "UE %04x: no CU-UE ID stored, cannot request release\n", UE->rnti);
+     return false;
+   }
+-  f1_ue_data_t ue_data = du_get_f1_ue_data(UE->rnti);
+   f1ap_ue_context_rel_req_t request = {
+     .gNB_CU_ue_id = ue_data.secondary_ue,
+     .gNB_DU_ue_id = UE->rnti,
+@@ -4372,6 +4384,11 @@ static void remove_csi_release_lists(NR_CellGroupConfig_t *cell_group)
+ 
+ void nr_mac_trigger_reconfiguration(const gNB_MAC_INST *nrmac, nr_cell_sched_t *cell, NR_UE_info_t *UE, int new_bwp_id, int new_beam)
+ {
++  f1_ue_data_t ue_data;
++  if (!du_try_get_f1_ue_data(UE->rnti, &ue_data)) {
++    LOG_W(NR_MAC, "UE %04x: no CU-UE ID stored, skipping reconfiguration request\n", UE->rnti);
++    return;
++  }
+   DevAssert(UE->CellGroup != NULL);
+   NR_CellGroupConfig_t *cellGroup_for_UE = NULL;
+   // on a beam switch, build the CSI config for the target beam: UE_beam_index only changes on confirm
+@@ -4422,7 +4439,6 @@ void nr_mac_trigger_reconfiguration(const gNB_MAC_INST *nrmac, nr_cell_sched_t *
+   f1ap_du_to_cu_rrc_info_t du2cu = {
+     .cell_group_config = {.buf = buf, .len = (enc_rval.encoded + 7) >> 3},
+   };
+-  f1_ue_data_t ue_data = du_get_f1_ue_data(UE->rnti);
+   f1ap_ue_context_modif_required_t required = {
+     .gNB_CU_ue_id = ue_data.secondary_ue,
+     .gNB_DU_ue_id = UE->rnti,
+@@ -4526,10 +4542,10 @@ bool nr_mac_get_new_rnti(NR_UEs_t *UEs, const NR_ServingCellConfigCommon_t *scc,
+     *rnti = (taus() % 0xffef) + 1;
+     // a C-RNTI equal to a RA-RNTI makes the UE take every RAR of this PRACH
+     // occasion for its own DCI
+-    in_use = is_ra_rnti_of_cell(scc, *rnti) || find_connected_nr_ue(UEs, *rnti) != NULL || find_ra_ue(UEs, *rnti) != NULL;
++    in_use = is_ra_rnti_of_cell(scc, *rnti) || find_connected_nr_ue(UEs, *rnti) != NULL || find_ra_ue(UEs, *rnti) != NULL || du_exists_f1_ue_data(*rnti);
+     loop++;
+   } while (loop < 100 && in_use);
+-  return loop < 100; // nothing found: loop count 100
++  return !in_use;
+ }
+ 
+ /// @brief Update PDCCH closed loop adjust for UE depending on detection of feedback.

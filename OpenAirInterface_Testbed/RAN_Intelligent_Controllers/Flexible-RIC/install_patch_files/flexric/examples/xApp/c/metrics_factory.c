@@ -616,7 +616,7 @@ int get_percentile_val(uint32_t *dist, size_t index) {
     cumulative += dist[i];
     if (cumulative > index) {
       // 38.133, Table 10.1.6.1-1: SS-RSRP and CSI-RSRP measurement report mapping
-      return -(156 + 1) + i;
+      return i == 16 ? -140 : (int)i - 157;
     }
   }
   return -(156 + 1) + 127;
@@ -679,7 +679,7 @@ bool compute_rsrp_metrics(const char *node_id, const uint32_t *current_dist, siz
   for (size_t i = 0; i < limit; i++) {
     if (diff_dist[i] > 0) {
       // 38.133, Table 10.1.6.1-1: SS-RSRP and CSI-RSRP measurement report mapping
-      int dbm_val = -(156 + 1) + i;
+      int dbm_val = i == 16 ? -140 : (int)i - 157;
       double linear_val = pow(10.0, dbm_val / 10.0);
       sum += linear_val * diff_dist[i];
       if (dbm_val < min_val) {
@@ -807,14 +807,15 @@ factory_metrics_array_t describe_metric_factory(const char *metric_name) {
 }
 
 static bool read_distribution(const label_info_lst_t *labels, size_t label_count, const meas_record_lst_t *records,
-                              size_t record_start, uint32_t distribution[128]) {
+                              size_t record_start, uint32_t first_bin, uint32_t distribution[128]) {
   if (!labels || !records || label_count != 128) {
     return false;
   }
 
   bool seen[128] = {0};
   for (size_t i = 0; i < label_count; i++) {
-    if (!labels[i].distBinX || *labels[i].distBinX >= 128 || seen[*labels[i].distBinX]) {
+    if (!labels[i].distBinX || *labels[i].distBinX < first_bin || *labels[i].distBinX - first_bin >= 128 ||
+        seen[*labels[i].distBinX - first_bin]) {
       return false;
     }
 
@@ -835,8 +836,8 @@ static bool read_distribution(const label_info_lst_t *labels, size_t label_count
       return false;
     }
 
-    distribution[*labels[i].distBinX] = count;
-    seen[*labels[i].distBinX] = true;
+    distribution[*labels[i].distBinX - first_bin] = count;
+    seen[*labels[i].distBinX - first_bin] = true;
   }
   return true;
 }
@@ -849,7 +850,7 @@ factory_metrics_array_t process_metric_factory(const char *node_id, const char *
   // Derive RSRP.Mean, RSRP.Minimum, RSRP.Maximum, and RSRP.Count from L1M.SS-RSRP
   if (strcmp(metric_name, "L1M.SS-RSRP") == 0) {
     uint32_t current_dist[128] = {0};
-    if (!read_distribution(label_info_lst, label_info_lst_len, meas_record_lst, rec_idx_start, current_dist)) {
+    if (!read_distribution(label_info_lst, label_info_lst_len, meas_record_lst, rec_idx_start, 1, current_dist)) {
       return ret;
     }
 
@@ -867,7 +868,7 @@ factory_metrics_array_t process_metric_factory(const char *node_id, const char *
   // Derive SINR metrics
   if (strcmp(metric_name, "MR.NRScSSSINR") == 0) {
     uint32_t current_dist[128] = {0};
-    if (!read_distribution(label_info_lst, label_info_lst_len, meas_record_lst, rec_idx_start, current_dist)) {
+    if (!read_distribution(label_info_lst, label_info_lst_len, meas_record_lst, rec_idx_start, 0, current_dist)) {
       return ret;
     }
 
@@ -998,19 +999,7 @@ static label_info_lst_t fill_distribution_bin_label(const uint32_t x, const uint
 }
 
 void populate_label_info(meas_info_format_1_lst_t *meas_item) {
-  if (cmp_str_ba("CARR.WBCQIDist", meas_item->meas_type.name) == 0) {
-    /// 0-15 CQI, 1-8 RI, 1-3 CQI table
-    meas_item->label_info_lst_len = 16 * 8 * 3;
-    meas_item->label_info_lst = ecalloc(meas_item->label_info_lst_len, sizeof(label_info_lst_t));
-    size_t idx = 0;
-    for (uint32_t x = 0; x <= 15; x++) {
-      for (uint32_t y = 1; y <= 8; y++) {
-        for (uint32_t z = 1; z <= 3; z++) {
-          meas_item->label_info_lst[idx++] = fill_distribution_bin_label(x, y, z);
-        }
-      }
-    }
-  } else if (cmp_str_ba("CARR.PDSCHMCSDist", meas_item->meas_type.name) == 0) {
+  if (cmp_str_ba("CARR.PDSCHMCSDist", meas_item->meas_type.name) == 0) {
     /// 1-8 RI, 1-3 MCS table, 0-31 MCS value
     meas_item->label_info_lst_len = 8 * 3 * 32;
     meas_item->label_info_lst = ecalloc(meas_item->label_info_lst_len, sizeof(label_info_lst_t));
@@ -1037,8 +1026,8 @@ void populate_label_info(meas_info_format_1_lst_t *meas_item) {
   } else if (cmp_str_ba("L1M.SS-RSRP", meas_item->meas_type.name) == 0) {
     meas_item->label_info_lst_len = 128;
     meas_item->label_info_lst = ecalloc(meas_item->label_info_lst_len, sizeof(label_info_lst_t));
-    for (uint32_t x = 0; x < 128; x++) {
-      meas_item->label_info_lst[x] = fill_distribution_bin_1d_label(x);
+    for (uint32_t x = 1; x <= 128; x++) {
+      meas_item->label_info_lst[x - 1] = fill_distribution_bin_1d_label(x);
     }
   } else if (cmp_str_ba("MR.NRScSSSINR", meas_item->meas_type.name) == 0) {
     meas_item->label_info_lst_len = 128;
@@ -1763,41 +1752,6 @@ static bool has_kpm_sinr_source(const e2_node_arr_xapp_t *nodes, uint32_t ran_fu
   return false;
 }
 
-static bool node_supports_kpm_report_style(const e2_node_connected_xapp_t *node, uint32_t ran_function_id,
-                                           ric_service_report_e report_style) {
-  for (size_t i = 0; i < node->len_rf; i++) {
-    if (node->rf[i].id != ran_function_id || node->rf[i].defn.type != KPM_RAN_FUNC_DEF_E) {
-      continue;
-    }
-    const kpm_ran_function_def_t *definition = &node->rf[i].defn.kpm;
-    for (size_t j = 0; j < definition->sz_ric_report_style_list; j++) {
-      if (definition->ric_report_style_list[j].report_style_type == report_style) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-static bool has_kpm_ue_join_source(const e2_node_arr_xapp_t *nodes, uint32_t ran_function_id,
-                                   const global_e2_node_id_t *node_id) {
-  if (!is_kpm_du_node(node_id) && !is_kpm_cu_node(node_id)) {
-    return false;
-  }
-  for (size_t i = 0; i < nodes->len; i++) {
-    const e2_node_connected_xapp_t *candidate = &nodes->n[i];
-    if (is_kpm_du_node(node_id) == is_kpm_du_node(&candidate->id) ||
-        (!is_kpm_du_node(&candidate->id) && !is_kpm_cu_node(&candidate->id)) ||
-        !same_kpm_gnb(node_id, &candidate->id)) {
-      continue;
-    }
-    if (node_supports_kpm_report_style(candidate, ran_function_id, STYLE_4_RIC_SERVICE_REPORT)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 kpm_subscription_set_t kpm_subscribe_report_styles(const e2_node_arr_xapp_t *nodes, uint32_t ran_function_id,
                                                    kpm_subscription_config_t config, sm_cb callback) {
   assert(nodes != NULL);
@@ -1829,6 +1783,10 @@ kpm_subscription_set_t kpm_subscribe_report_styles(const e2_node_arr_xapp_t *nod
       if (required_kpm_ues(report_item->report_style_type) != 0) {
         continue;
       }
+      // if (report_item->report_style_type == STYLE_4_RIC_SERVICE_REPORT && node->id.type == ngran_gNB) {
+      //   printf("[xApp] KPM report style 4 skipped for monolithic gNB.\n");
+      //   continue;
+      // }
 
       if (report_item->report_style_type == STYLE_1_RIC_SERVICE_REPORT &&
           (node->id.type == ngran_gNB_CU || node->id.type == ngran_gNB_CUCP) &&
@@ -1855,7 +1813,7 @@ kpm_subscription_set_t kpm_subscribe_report_styles(const e2_node_arr_xapp_t *nod
           has_discovered_kpm_cell(&node->id) && has_kpm_sinr_source(nodes, ran_function_id, &node->id)) {
         report_callback = reserve_kpm_cell_callback(callback, &node->id, config.period_ms * UINT64_C(500));
       } else if (report_item->report_style_type == STYLE_4_RIC_SERVICE_REPORT &&
-                 has_kpm_ue_join_source(nodes, ran_function_id, &node->id)) {
+                 (is_kpm_du_node(&node->id) || is_kpm_cu_node(&node->id))) {
         report_callback = reserve_kpm_ue_callback(callback, config.period_ms * UINT64_C(500));
       }
       subscribe_kpm_style(node, ran_function, report_item, config, NULL, 0, NULL, report_callback,

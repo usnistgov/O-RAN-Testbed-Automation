@@ -40,64 +40,80 @@ set -e
 wait_for_all_pods_running() {
     local NAMESPACES=("$@")
     local ALL_PODS_RUNNING=0
-    local NODE_NAME=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+    local PODS_AND_JOBS KONG_POD KONG_NEEDS_BOOTSTRAP
+    local KONG_BOOTSTRAP_POD=""
 
     echo "Initiating wait for all pods to be in 'Running' or 'Completed' state across specified namespaces."
 
     while [ $ALL_PODS_RUNNING -eq 0 ]; do
         echo
         kubectl get pods -A || true
-        ALL_PODS_RUNNING=1 # Assume all pods are running until proven otherwise
+        ALL_PODS_RUNNING=1
+        KONG_POD=""
         for NAMESPACE in "${NAMESPACES[@]}"; do
-            local CMD="kubectl get pods -n $NAMESPACE --no-headers"
-            local POD_STATUS=$($CMD 2>/dev/null)
-            local CMD_STATUS=$?
-            if [ "$CMD_STATUS" -ne 0 ]; then
-                echo "Failed to execute kubectl command for namespace $NAMESPACE, retrying..."
+            if ! PODS_AND_JOBS=$(kubectl get pods,jobs -n "$NAMESPACE" -o json); then
+                echo "Could not check Pods and Jobs in $NAMESPACE. Retrying..."
                 ALL_PODS_RUNNING=0
                 break
             fi
 
-            # If namespace is kube-flannel but there are no pods in kube-flannel, skip the namespace
-            if [ "$NAMESPACE" == "kube-flannel" ] && [ -z "$POD_STATUS" ]; then
-                continue
+            if [ "$NAMESPACE" = nonrtric ]; then
+                KONG_POD=$(jq -r '
+                    first(.items[] | select(.kind == "Pod" and .metadata.deletionTimestamp == null)
+                        | select(.metadata.name | startswith("oran-nonrtric-kong-"))
+                        | select(any(.status.initContainerStatuses[]?; .name == "wait-for-db" and .ready == false))
+                        | .metadata.name) // ""
+                ' <<<"$PODS_AND_JOBS")
+
+                # Check if Kong requires database initialization
+                KONG_NEEDS_BOOTSTRAP=$(jq -r --arg pod "$KONG_POD" '
+                    any(.items[] | select(.kind == "Pod" and .metadata.name == $pod); any(.status.initContainerStatuses[]?; .name == "wait-for-db" and .state.running != null))
+                    and all(.items[] | select(.kind == "Job" and (.metadata.name | startswith("oran-nonrtric-kong-"))); any(.status.conditions[]?; .type == "Failed" and .status == "True"))
+                ' <<<"$PODS_AND_JOBS")
+
+                if [ -n "$KONG_POD" ] && [ "$KONG_POD" != "$KONG_BOOTSTRAP_POD" ] && [ "$KONG_NEEDS_BOOTSTRAP" = true ]; then
+                    KONG_BOOTSTRAP_POD="$KONG_POD"
+                    echo "Attempting to bootstrap the Kong database..."
+                    kubectl exec -n nonrtric -c wait-for-db "$KONG_POD" -- kong migrations bootstrap || true
+                fi
             fi
 
-            # Process the pod status to check if all are 'Running' or 'Completed', and handle Terminating pods
-            echo "$POD_STATUS" | awk '{
-                split($2, arr, "/");
-                if ($3 == "Terminating") next;
-                if ($1 ~ /^oran-nonrtric-kong/) next; # Skip kong check
-                if ($3 != "Running" && $3 != "Completed") exit 1;
-                if ($3 == "Running" && arr[1] != arr[2]) exit 1
-            }' || {
-                # Check for disk-pressure taint on the node and warn the user
+            if ! jq -e --arg namespace "$NAMESPACE" '
+                [.items[] | select(.metadata.deletionTimestamp == null)] as $items
+                | ($namespace == "nonrtric" and any($items[];
+                    .kind == "Pod" and (.metadata.name | startswith("oran-nonrtric-kong-"))
+                    and any(.status.conditions[]?; .type == "Ready" and .status == "True")
+                    and any(.status.initContainerStatuses[]?; .name == "wait-for-db" and .state.terminated.exitCode == 0))) as $kong_ready
+                | INDEX($items[] | select(.kind == "Job") | select(any(.status.conditions[]?;
+                    .type == "Complete" and .status == "True")
+                    or ($kong_ready and .metadata.name == "oran-nonrtric-kong-init-migrations"
+                        and any(.status.conditions[]?; .type == "Failed" and .status == "True")));
+                    .metadata.uid) as $ready_jobs
+                | ($namespace == "kube-flannel" or any($items[]; .kind == "Pod" and .status.phase == "Running"))
+                and all($items[];
+                    if .kind == "Job" then
+                        $ready_jobs[.metadata.uid] != null
+                    elif .status.phase == "Failed" then
+                        any(.metadata.ownerReferences[]?; .kind == "Job" and .controller == true and $ready_jobs[.uid] != null)
+                    else
+                        .status.phase == "Succeeded" or
+                        (.status.phase == "Running" and any(.status.conditions[]?; .type == "Ready" and .status == "True"))
+                    end)
+            ' >/dev/null <<<"$PODS_AND_JOBS"; then
                 if kubectl describe nodes | grep Taints | grep disk-pressure &>/dev/null; then
                     sudo ./install_scripts/handle_disk_pressure_taint.sh
                 fi
-                echo
-                echo "Some pods in $NAMESPACE are not yet ready. Please be patient."
+                echo "Some Pods in $NAMESPACE are not yet ready. Please be patient."
                 ALL_PODS_RUNNING=0
                 break
-            }
+            fi
         done
-        if [ $ALL_PODS_RUNNING -eq 1 ]; then
-            echo "All pods are in the desired state across specified namespaces."
+        if [ "$ALL_PODS_RUNNING" -eq 1 ]; then
+            echo "All Pods are ready or completed across the specified namespaces."
             break
         fi
 
-        # Check if the Kong pod is not up, and allow the user to migrate the Kong database if needed
-        CAN_MIGRATE_DB=0
-        POD_INFO=$(echo $POD_STATUS | grep -oP 'oran-nonrtric-kong-[^\s]+ \S+ \S+' | awk '{print $1, $3}')
-        if [ ! -z "$POD_INFO" ]; then
-            POD_NAME=$(echo $POD_INFO | awk '{print $1}')
-            POD_STATUS=$(echo $POD_INFO | awk '{print $2}')
-            if [ ! "$POD_STATUS" == "Running" ]; then
-                CAN_MIGRATE_DB=1
-            fi
-        fi
-
-        if [ $CAN_MIGRATE_DB -eq 1 ]; then
+        if [ -n "$KONG_POD" ]; then
             echo "    Press \"b\" to bootstrap/initialize the Kong database with the necessary schema and configurations."
         fi
         echo "    Press \"k\" to start the interactive k9s pod manager (then use Ctrl+C to return to this script)."
@@ -113,10 +129,10 @@ wait_for_all_pods_running() {
             trap - SIGINT
             echo "Resumed parent script."
 
-        elif [ "$KEY" == "b" ]; then
+        elif [ "$KEY" = b ] && [ -n "$KONG_POD" ]; then
             echo
             echo "Attempting to bootstrap the Kong database..."
-            kubectl exec -n nonrtric -c wait-for-db $POD_NAME -- kong migrations bootstrap || true
+            kubectl exec -n nonrtric -c wait-for-db "$KONG_POD" -- kong migrations bootstrap || true
             sleep 8
 
         elif [ ! -z "$KEY" ]; then
@@ -144,21 +160,15 @@ fi
 # Wait for essential system pods and RIC components to be ready
 echo "Waiting for essential system pods and RIC components to be ready..."
 
-wait_for_all_pods_running "kube-flannel" "nonrtric" "onap" "smo" "openebs" "strimzi-system"
-
-# Initialize the Kong database with the necessary schema and configurations
-POD_INFO=$(kubectl get pods -n nonrtric --no-headers | grep 'oran-nonrtric-kong' | awk '{print $1, $3}')
-if [ ! -z "$POD_INFO" ]; then
-    POD_NAME=$(echo $POD_INFO | awk '{print $1}')
-    POD_STATUS=$(echo $POD_INFO | awk '{print $2}')
-    if [ ! "$POD_STATUS" == "Running" ]; then
-        echo "Bootstrapping the Kong database..."
-        kubectl exec -n nonrtric -c wait-for-db $POD_NAME -- kong migrations bootstrap
-    fi
+if [ "$1" = --simulators-only ]; then
+    wait_for_all_pods_running "kube-flannel" "nonrtric"
+    NAMESPACES=("nonrtric")
+else
+    wait_for_all_pods_running "kube-flannel" "nonrtric" "onap" "smo" "openebs" "strimzi-system"
+    NAMESPACES=("nonrtric" "onap" "smo")
 fi
 
 # Remove completed pods as they are no longer needed
-NAMESPACES=("nonrtric" "onap" "smo")
 for NAMESPACE in "${NAMESPACES[@]}"; do
     kubectl get pods -n $NAMESPACE --no-headers | grep 'Completed' | awk '{print $1}' | while read POD_NAME; do
         echo "Cleaning up completed pod $POD_NAME in namespace $NAMESPACE..."

@@ -57,7 +57,7 @@ sudo pkill -f "[n]earRT-RIC" >/dev/null 2>&1
 COUNT=0
 MAX_COUNT=5
 sleep 1
-while [ $COUNT -lt $MAX_COUNT ]; do
+while [ "$COUNT" -lt "$MAX_COUNT" ]; do
     IS_RUNNING=$(./is_running.sh)
     if echo "$IS_RUNNING" | grep -q "FlexRIC: NOT_RUNNING"; then
         echo "The FlexRIC has stopped gracefully."

@@ -48,7 +48,7 @@ usage() {
     echo "    For example: $0 --ues 4,5,6 --cells 1,2"
 }
 
-while [ $# -gt 0 ]; do
+while [[ $# -gt 0 ]]; do
     case "$1" in
     -h | --help)
         usage
@@ -81,12 +81,12 @@ while [ $# -gt 0 ]; do
 done
 
 if [ ! -x "Next_Generation_Node_B/openairinterface5g/cmake_targets/ran_build/build/nr-softmodem" ]; then
-    echo "ERROR: The Duranta OpenAirInterface gNodeB is not installed." >&2
+    echo "ERROR: Duranta OpenAirInterface gNodeB is not installed." >&2
     exit 1
 fi
 
 if [ ! -x "User_Equipment/openairinterface5g/cmake_targets/ran_build/build/nr-uesoftmodem" ]; then
-    echo "ERROR: The Duranta OpenAirInterface UE is not installed." >&2
+    echo "ERROR: Duranta OpenAirInterface UE is not installed." >&2
     exit 1
 fi
 

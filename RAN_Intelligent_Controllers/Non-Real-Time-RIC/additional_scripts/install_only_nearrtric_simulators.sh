@@ -57,7 +57,7 @@ fi
 
 # Run a sudo command every minute to ensure script execution without user interaction
 ./install_scripts/start_sudo_refresh.sh
-trap './install_scripts/stop_sudo_refresh.sh 2>/dev/null || true' EXIT
+trap '"$PARENT_DIR/install_scripts/stop_sudo_refresh.sh" 2>/dev/null || true' EXIT
 
 # Detect if systemctl is available
 USE_SYSTEMCTL=false
@@ -150,8 +150,8 @@ else
         ./../install_scripts/git_clone.sh https://gerrit.o-ran-sc.org/r/ric-plt/ric-dep.git ric-dep --https
     fi
     # Patch the install script and save a backup of the original
-    if [ ! -f "ric-dep/bin/install_k8s_and_helm.previous.sh" ]; then
-        cp ric-dep/bin/install_k8s_and_helm.sh ric-dep/bin/install_k8s_and_helm.previous.sh
+    if [ ! -f "ric-dep/bin/install_k8s_and_helm.sh.previous" ]; then
+        git -C ric-dep show HEAD:bin/install_k8s_and_helm.sh >ric-dep/bin/install_k8s_and_helm.sh.previous
     fi
     cp "$PARENT_DIR/install_patch_files/dep/ric-dep/bin/install_k8s_and_helm.sh" ric-dep/bin/install_k8s_and_helm.sh
 
@@ -164,7 +164,7 @@ else
     sudo "$PARENT_DIR/install_scripts/./set_file_descriptor_limits.sh"
 
     if ! ./install_k8s_and_helm.sh; then
-        echo "An error occured when running $(pwd)/install_k8s_and_helm.sh."
+        echo "An error occurred when running $(pwd)/install_k8s_and_helm.sh."
         exit 1
     fi
     sudo systemctl start kubelet
@@ -173,9 +173,9 @@ else
     echo
     echo "Installing Helm Chart and Museum..."
     cd "$PARENT_DIR/dep/ric-dep/bin/"
-    if helm plugin list | grep -q servecm; then
+    if sudo helm plugin list | grep -q servecm; then
         echo "servecm plugin already installed, removing..."
-        helm plugin remove servecm
+        sudo helm plugin remove servecm
     fi
     sudo ./install_common_templates_to_helm.sh
 fi
@@ -189,6 +189,9 @@ if ! sudo ./install_scripts/install_k9s.sh; then
 fi
 
 cd "$PARENT_DIR"
+
+# Stop the refresher before exec replaces this shell
+"$PARENT_DIR/install_scripts/stop_sudo_refresh.sh" >/dev/null
 
 # Check if docker is accessible from the current user, and if not, repair its permissions
 if [ -z "$FIXED_DOCKER_PERMS" ]; then
@@ -213,6 +216,9 @@ if [ -z "$FIXED_DOCKER_PERMS" ]; then
         fi
     fi
 fi
+
+# Run a sudo command every minute to ensure script execution without user interaction
+"$PARENT_DIR/install_scripts/start_sudo_refresh.sh"
 
 # Ensure docker is configured properly
 sudo ./install_scripts/enable_docker_build_kit.sh
@@ -327,7 +333,7 @@ fi
 
 echo
 echo "Waiting for A1 pods..."
-sudo ./install_scripts/wait_for_nonrtric_pods.sh
+sudo ./install_scripts/wait_for_nonrtric_pods.sh --simulators-only
 
 cd "$PARENT_DIR"
 

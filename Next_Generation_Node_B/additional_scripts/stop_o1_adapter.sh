@@ -28,6 +28,7 @@
 # damage to property. The software developed by NIST employees is not subject to
 # copyright protection within the United States.
 
+# Exit immediately if a command fails
 set -e
 
 CURRENT_DIR=$(pwd)
@@ -56,9 +57,14 @@ if [ -z "$FIXED_DOCKER_PERMS" ]; then
     fi
 fi
 
-docker kill ocudu_netconf 2>/dev/null || true
-docker rm ocudu_netconf 2>/dev/null || true
+IMAGE=$(docker ps -a --filter 'name=^/ocudu_netconf$' --format '{{.Image}}')
+case "$IMAGE" in
+"") ;;
+ocudu-netconf/ocudu-netconf | ocudu-netconf/ocudu-netconf:latest) docker rm -f ocudu_netconf >/dev/null ;;
+*)
+    echo "ERROR: Container 'ocudu_netconf' belongs to another image." >&2
+    exit 1
+    ;;
+esac
 
-pkill -f "[s]rc/o1_adapter" || true
-
-echo "Successfully stopped and removed the O1 adapter."
+echo "Successfully stopped and removed the O1 adapter container."

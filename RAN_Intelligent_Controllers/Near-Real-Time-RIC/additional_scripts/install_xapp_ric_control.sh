@@ -41,10 +41,6 @@ SCRIPT_DIR=$(dirname "$(realpath "$0")")
 PARENT_DIR=$(dirname "$SCRIPT_DIR")
 cd "$PARENT_DIR"
 
-# Run a sudo command every minute to ensure script execution without user interaction
-./install_scripts/start_sudo_refresh.sh
-trap './install_scripts/stop_sudo_refresh.sh 2>/dev/null || true' EXIT
-
 if ! kubectl get pods -n ricplt | grep r4-influxdb-influxdb2 &>/dev/null; then
     echo "The InfluxDB pod is not running, installing it..."
     ./install_scripts/install_influxdb_pod.sh
@@ -82,7 +78,8 @@ cp xapp-descriptor/config.json "$FILE"
 # Modify the required fields using jq and overwrite the original file
 jq '.containers[0].image.tag = "latest" |
     .containers[0].image.registry = "127.0.0.1:80" |
-    .containers[0].image.name = "rc"' "$FILE" >tmp.$$.json && mv tmp.$$.json "$FILE"
+    .containers[0].image.name = "rc" |
+    (.rmr.rxMessages, (.messaging.ports[] | select(.name == "rmr-data").rxMessages)) |= map(split(", ")[])' "$FILE" >tmp.$$.json && mv tmp.$$.json "$FILE"
 
 # Check if docker is accessible from the current user, and if not, repair its permissions
 if [ -z "$FIXED_DOCKER_PERMS" ]; then
@@ -108,17 +105,34 @@ if [ -z "$FIXED_DOCKER_PERMS" ]; then
     fi
 fi
 
-if [ ! -f rc.tar ]; then
-    docker build --network host -t 127.0.0.1:80/rc:latest .
+# Run a sudo command every minute to ensure script execution without user interaction
+"$PARENT_DIR/install_scripts/start_sudo_refresh.sh"
+trap '"$PARENT_DIR/install_scripts/stop_sudo_refresh.sh" 2>/dev/null || true' EXIT
+
+BUILD_ARGS=()
+IMPORT_ARGS=()
+case "$(uname -m)" in
+aarch64 | arm64)
+    "$PARENT_DIR/install_scripts/ensure_amd64_emulation.sh"
+    if ! git apply --reverse --check --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/rc/Dockerfile.patch" 2>/dev/null; then
+        git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/rc/Dockerfile.patch"
+    fi
+    git show "HEAD:Dockerfile" >"$PARENT_DIR/install_patch_files/xApps/rc/Dockerfile.previous"
+    BUILD_ARGS=(--platform linux/amd64 --build-arg QEMU_GUEST_BASE=0x800000000000)
+    IMPORT_ARGS=(--platform linux/amd64)
+    ;;
+esac
+
+if [ ! -f rc.tar ] || [ Dockerfile -nt rc.tar ]; then
+    docker build "${BUILD_ARGS[@]}" --network host -t 127.0.0.1:80/rc:latest .
     docker save -o rc.tar 127.0.0.1:80/rc:latest
     sudo chmod 755 rc.tar
     sudo chown "${SUDO_USER:-$USER}" rc.tar
-
-    # Import the image into the containerd container runtime
-    sudo ctr -n=k8s.io image import rc.tar
 else
     echo "RIC Control xApp (rc) is already built, skipping."
 fi
+
+sudo ctr -n=k8s.io image import "${IMPORT_ARGS[@]}" rc.tar
 
 echo "Onboarding the RIC Control xApp (rc)..."
 OUTPUT=$(sudo dms_cli onboard ./xapp-descriptor/config_updated.json ./xapp-descriptor/schema.json)

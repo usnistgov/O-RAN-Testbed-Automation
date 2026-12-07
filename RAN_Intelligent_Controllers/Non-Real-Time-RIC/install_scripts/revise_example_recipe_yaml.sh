@@ -88,6 +88,29 @@ update_yaml $RECIPE_PATH '.nonrtric.installCapifcore' 'true'
 update_yaml $RECIPE_PATH '.nonrtric.installServicemanager' 'true'
 update_yaml $RECIPE_PATH '.nonrtric.installRanpm' 'true'
 
+# Authorize local ChartMuseum repository for rApp deployment
+ONAP_RECIPE_PATH="$(dirname "$RECIPE_PATH")/onap-override.yaml"
+INTERFACE=$(ip -4 route show default | awk 'NR == 1 {print $5}')
+HOST_IP=$(ip -o -4 addr show dev "$INTERFACE" scope global | awk 'NR == 1 {split($4, ADDRESS, "/"); print ADDRESS[1]}')
+if [ -z "$HOST_IP" ]; then
+    echo "ERROR: No IPv4 address on the default network interface." >&2
+    exit 1
+fi
+CHART_REPO_URL="http://$HOST_IP:18080" yq e '
+    .policy."policy-clamp-ac-k8s-ppnt".repoList.helm.repos |=
+        (map(select(.repoName != "local")) + [{"repoName": "local", "address": strenv(CHART_REPO_URL)}])
+' -i "$ONAP_RECIPE_PATH" || exit 1
+
+# Allow for the 120-second participant heartbeat
+yq e '.policy."policy-clamp-runtime-acm".customTimeout.maxStatusWaitMs = 180000' -i "$ONAP_RECIPE_PATH" || exit 1
+
+# Use Silo (https://github.com/pgsty/silo) for MinIO
+update_yaml $RECIPE_PATH '.common.minio.nexusProxyRepo' 'docker.io'
+update_yaml $RECIPE_PATH '.common.minio.image.minio.name' 'pgsty/silo'
+update_yaml $RECIPE_PATH '.common.minio.image.minio.tag' 'RELEASE.2026-11-12T00-00-00Z@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329'
+update_yaml $RECIPE_PATH '.common.minio.image.minioclient.name' 'pgsty/mc'
+update_yaml $RECIPE_PATH '.common.minio.image.minioclient.tag' 'RELEASE.2026-11-12T00-00-00Z@sha256:b532278b7a3747dbab6fe45eebb40a653efa704e6758e24e9d9ec54fc96c1800'
+
 # Add Rics configuration to policymanagementservice
 echo "Updating $RECIPE_PATH: configuring rics"
 yq e '.policymanagementservice.application.app.filepath = "/var/policy-management-service/application_configuration.json"' -i "$RECIPE_PATH"

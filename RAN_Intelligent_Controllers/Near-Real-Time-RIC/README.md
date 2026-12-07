@@ -19,39 +19,46 @@ This automation tool is based on the N-Release of the Near-RT RIC. More informat
 - **Uninstall**: Remove the Near-RT RIC with `./full_uninstall.sh`.
 
 <details>
-  <summary><b>View the list of Kubernetes pods running after the Near-RT RIC is installed.</b></summary>
+  <summary><b>View the list of Kubernetes pods running after the Near-RT RIC and xApps are installed.</b></summary>
   <hr>
   
 ```console
 $ kubectl get pods -A
 NAMESPACE      NAME                                                        READY   STATUS
-kube-flannel   kube-flannel-ds-rfsxv                                       1/1     Running
-kube-system    coredns-668d6bf9bc-hzjjt                                    1/1     Running
-kube-system    coredns-668d6bf9bc-pql2s                                    1/1     Running
+kube-flannel   kube-flannel-ds-vnzpk                                       1/1     Running
+kube-system    coredns-674b8bbfcf-9mhj2                                    1/1     Running
+kube-system    coredns-674b8bbfcf-v4hlq                                    1/1     Running
 kube-system    etcd-vmware-022                                             1/1     Running
 kube-system    kube-apiserver-vmware-022                                   1/1     Running
 kube-system    kube-controller-manager-vmware-022                          1/1     Running
-kube-system    kube-proxy-7c6hq                                            1/1     Running
+kube-system    kube-proxy-tsh7t                                            1/1     Running
 kube-system    kube-scheduler-vmware-022                                   1/1     Running
-ricinfra       deployment-tiller-ricxapp-84b87b8c64-tjvkx                  1/1     Running
-ricplt         deployment-ricplt-a1mediator-78f79cbb6b-rchrz               1/1     Running
-ricplt         deployment-ricplt-alarmmanager-5b49476676-sfdfn             1/1     Running
-ricplt         deployment-ricplt-appmgr-5564b65869-zq5qt                   1/1     Running
-ricplt         deployment-ricplt-e2mgr-9b6b8f99f-g98jt                     1/1     Running
-ricplt         deployment-ricplt-e2term-alpha-f8f7d7855-zwdkp              1/1     Running
-ricplt         deployment-ricplt-o1mediator-bf4fb5758-5dp78                1/1     Running
-ricplt         deployment-ricplt-rtmgr-657457c4bb-5kk4j                    1/1     Running
-ricplt         deployment-ricplt-submgr-858956fbdc-zbbp8                   1/1     Running
-ricplt         deployment-ricplt-vespamgr-848f7bb874-l4kzc                 1/1     Running
-ricplt         r4-infrastructure-kong-79d7985749-tfsb2                     2/2     Running
-ricplt         r4-infrastructure-prometheus-alertmanager-b9cc56766-gqmt2   2/2     Running
-ricplt         r4-infrastructure-prometheus-server-6476958975-mtkz9        1/1     Running
+ricinfra       deployment-tiller-ricxapp-84b87b8c64-l9p5q                  1/1     Running
+ricplt         deployment-ricplt-a1mediator-f4888dfd7-tzlrs                1/1     Running
+ricplt         deployment-ricplt-alarmmanager-7f984cdf77-9bqnl             1/1     Running
+ricplt         deployment-ricplt-appmgr-549d488cb8-6gz5g                   1/1     Running
+ricplt         deployment-ricplt-e2mgr-7d9f845865-fn2pc                    1/1     Running
+ricplt         deployment-ricplt-e2term-alpha-55ff9df9d9-mrk44             1/1     Running
+ricplt         deployment-ricplt-o1mediator-6fb8f84c97-9k7nv               1/1     Running
+ricplt         deployment-ricplt-rtmgr-d89d767d6-kpk62                     1/1     Running
+ricplt         deployment-ricplt-submgr-5b8796c997-v99g6                   1/1     Running
+ricplt         deployment-ricplt-vespamgr-848f7bb874-94f7f                 1/1     Running
+ricplt         r4-influxdb-influxdb2-0                                     1/1     Running
+ricplt         r4-infrastructure-kong-78657d8f48-wv7zz                     2/2     Running
+ricplt         r4-infrastructure-prometheus-alertmanager-b9cc56766-hd87r   2/2     Running
+ricplt         r4-infrastructure-prometheus-server-6476958975-tw7g4        1/1     Running
 ricplt         statefulset-ricplt-dbaas-server-0                           1/1     Running
-ricxapp        ricxapp-hw-go-c84579888-rtjn9                               1/1     Running
+ricxapp        ricxapp-ad-84d9bd9695-vvbgc                                 1/1     Running
+ricxapp        ricxapp-ad-cell-85c899f65c-n8gtd                            1/1     Running
+ricxapp        ricxapp-hw-go-c84579888-k9sh7                               1/1     Running
+ricxapp        ricxapp-hw-python-6dc58c6556-sx4t8                          1/1     Running
+ricxapp        ricxapp-hw-rust-7698ccffbd-2k87h                            1/1     Running
+ricxapp        ricxapp-kpimon-go-784fff684-b96zz                           1/1     Running
+ricxapp        ricxapp-qp-64d9c9c978-lf64s                                 1/1     Running
+ricxapp        ricxapp-rc-6db9dcd964-f6v45                                 1/1     Running
+ricxapp        ricxapp-trafficxapp-7c46768578-tmbdb                        1/1     Running
 ```
   </pre>
-
-   _Note: Upon installing an xApp requiring InfluxDB, the pod "r4-influxdb-influxdb2-0" will also be installed._
 
 </details>
 
@@ -63,12 +70,12 @@ By default, the Near-RT RIC's E2 Terminator (`e2term`) listens on port `36422`. 
 
 ## Installing an xApp
 
-By default, the Hello World Go xApp (hw-go) is installed automatically. Additional xApps can be installed to extend the functionality of the Near-RT RIC. For convenience, installation scripts for the following xApps are included:
+By default, the Hello World Go xApp (hw-go) is installed automatically. Additional xApps can be installed to extend the functionality of the Near-RT RIC. Installing all additional xApps requires approximately 26 GB of additional disk space. For convenience, installation scripts for the following xApps are included:
 
 - **KPI Monitoring xApp (kpimon)**:
   - Install with `./additional_scripts/install_xapp_kpi_monitor.sh`.
   - Patched to connect to the InfluxDB pod and write metrics to its database.
-    - Upon initialization, the xApp will only connect to pre-existing E2 nodes, therefore, you can restart the xApp by running the install script again which will establish connections to any new E2 nodes.
+    - The xApp monitors connected E2 nodes and subscribes when their routes are ready. If newly connected E2 nodes are not automatically detected, restart the xApp by running the installation script again.
     - Metrics will be stored in the InfluxDB pod under `bucket=kpimon, org=influxdata` as `UeMetrics` and `cellMetrics` measurements. Access this data by opening the InfluxDB Client with `./additional_scripts/open_influxdb_client_shell.sh`.
   - Information about the xApp's debugging and usage can be found at [\[4\]][abdul-kpimon-go].
   - More information can be found in the documentation [\[5\]][kpimon-go-docs] and code [\[6\]][kpimon-go-code].
@@ -82,6 +89,7 @@ By default, the Hello World Go xApp (hw-go) is installed automatically. Addition
   - Install with `./additional_scripts/install_xapp_anomaly_detection.sh`.
   - Patched to support InfluxDB version 2._X_ instead of InfluxDB 1._X_.
   - The installer loads sample `UEReports` data into the `kpimon` bucket for the Traffic Steering sample flow. Direct use of live KPI data requires an adapter to the `UEReports` schema.
+  - The xApp trains on the sample data and writes anomaly predictions to the `AD` measurement.
   - More information can be found in the documentation [\[9\]][ad-docs] and code [\[10\]][ad-code].
 - **Quality of Experience Predictor xApp (qp)**:
   - Install with `./additional_scripts/install_xapp_qoe_predictor.sh`.
@@ -102,9 +110,6 @@ By default, the Hello World Go xApp (hw-go) is installed automatically. Addition
   - Install with `./additional_scripts/install_xapp_hw-rust.sh`.
   - More information can be found in the code [\[18\]][hw-rust-code].
  
-> [!NOTE]
-> The metrics collected using these xApps are simulated by default. Similarly, radio metrics provided by OCUDU's gNodeB when connected as an E2 node to the RIC may also be simulated [\[19\]][ocudu-lim]. Therefore, for radio metrics collected via a KPI monitoring xApp, it is recommended to use OpenAirInterface's Near-RT RIC with Mosaic5G's monitoring xApps (see the [OpenAirInterface Testbed](../../OpenAirInterface_Testbed)).
-
 ## Uninstalling an xApp
 
 To uninstall an xApp, run `./additional_scripts/uninstall_an_xapp.sh` which will prompt the user to select an xApp to uninstall.
@@ -112,7 +117,7 @@ Alternatively, xApps can be uninstalled manually by fetching the list of xApps w
 
 ## Migration to Cilium
 
-The cluster is installed with Flannel as the default network plugin. There are several benefits of migrating to a security-enhanced network plugin like Cilium [\[20\]][cilium-io], for example, to monitor and regulate the network flows going in to and out of each pod using Cilium Hubble [\[21\]][cilium-hubble]. By default, pods can communicate with addresses outside the namespace (including the internet). Restricting this allows for better security and monitoring of the network flows. The following steps can be used to migrate the cluster to Cilium and apply policies that restrict such communications.
+The cluster is installed with Flannel as the default network plugin. There are several benefits of migrating to a security-enhanced network plugin like Cilium [\[19\]][cilium-io], for example, to monitor and regulate the network flows going in to and out of each pod using Cilium Hubble [\[20\]][cilium-hubble]. By default, pods can communicate with addresses outside the namespace (including the internet). Restricting this allows for better security and monitoring of the network flows. The following steps can be used to migrate the cluster to Cilium and apply policies that restrict such communications.
 
 - **Install Cilium and Migrate Cluster Nodes**: Run `./additional_scripts/install_cilium_and_migrate_nodes.sh` to install Cilium and migrate each of the pods from the current network plugin to Cilium, then apply policies that restrict the pods from communicating with addresses outside the namespace.
   - For debugging purposes, the following files are generated in `$HOME/.kube/`:
@@ -167,9 +172,8 @@ The cluster is installed with Flannel as the default network plugin. There are s
 16. Traffic Steering xApp project page. O-RAN Software Community. [https://github.com/o-ran-sc/ric-app-ts][trafficxapp-code]
 17. HW Python xApp project page. O-RAN Software Community. [https://github.com/o-ran-sc/ric-app-hw-python][hw-python-code]
 18. HW Rust xApp project page. O-RAN Software Community. [https://github.com/o-ran-sc/ric-app-hw-rust][hw-rust-code]
-19. O-RAN NearRT-RIC and xApp. OCUDU Documentation. [https://ocudu.gitlab.io/ocudu_docs/tutorials/near-rt-ric/#limitations][ocudu-lim]
-20. eBPF-based Networking, Observability, Security. Cilium. [https://cilium.io][cilium-io]
-21. Hubble - Network, Service & Security Observability for Kubernetes using eBPF. Hubble. [https://cilium.io/hubble][cilium-hubble]
+19. eBPF-based Networking, Observability, Security. Cilium. [https://cilium.io][cilium-io]
+20. Hubble - Network, Service & Security Observability for Kubernetes using eBPF. Hubble. [https://cilium.io/hubble][cilium-hubble]
 
 <!-- References -->
 

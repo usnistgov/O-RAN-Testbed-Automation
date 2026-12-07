@@ -41,64 +41,123 @@ SCRIPT_DIR=$(dirname "$(realpath "$0")")
 PARENT_DIR=$(dirname "$SCRIPT_DIR")
 cd "$PARENT_DIR"
 
-echo "Copying over install_k8s_and_helm.sh..."
-if [ ! -f "ric-dep/bin/install_k8s_and_helm.previous.sh" ]; then
-    cp ric-dep/bin/install_k8s_and_helm.sh ric-dep/bin/install_k8s_and_helm.previous.sh
-    cp ric-dep/bin/install_k8s_and_helm.previous.sh "$PARENT_DIR/install_patch_files/ric-dep/bin/install_k8s_and_helm.previous.sh"
-fi
-cp "$PARENT_DIR/install_patch_files/ric-dep/bin/install_k8s_and_helm.sh" ric-dep/bin/install_k8s_and_helm.sh
+cd ric-dep
 
-# Prevent Helm from using backup templates as duplicate resources
-rm -f "$PARENT_DIR/ric-dep/helm/e2mgr/templates/configmap.previous.yaml"
-rm -f "$PARENT_DIR/ric-dep/new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.previous.yaml"
-rm -f "$PARENT_DIR/ric-dep/helm/rtmgr/templates/config.previous.yaml"
-rm -f "$PARENT_DIR/ric-dep/helm/rtmgr/templates/deployment.previous.yaml"
-rm -f "$PARENT_DIR/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/config.previous.yaml"
-rm -f "$PARENT_DIR/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.previous.yaml"
+echo "Copying over install_k8s_and_helm.sh..."
+git show "HEAD:bin/install_k8s_and_helm.sh" >"$PARENT_DIR/install_patch_files/ric-dep/bin/install_k8s_and_helm.sh.previous"
+if [ -e bin/install_k8s_and_helm.sh ] && [ ! -w bin/install_k8s_and_helm.sh ]; then
+    sudo chown "${SUDO_USER:-$USER}" bin/install_k8s_and_helm.sh
+fi
+cp "$PARENT_DIR/install_patch_files/ric-dep/bin/install_k8s_and_helm.sh" bin/install_k8s_and_helm.sh
+cp "$PARENT_DIR/install_patch_files/ric-dep/bin/install_k8s_and_helm.sh.previous" bin/install_k8s_and_helm.sh.previous
+
+# Patch ChartMuseum architecture selection and servecm startup
+echo "Patching ChartMuseum installation and servecm readiness..."
+if ! git apply --reverse --check --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/bin/install_common_templates_to_helm.sh.patch" 2>/dev/null; then
+    git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/bin/install_common_templates_to_helm.sh.patch"
+fi
+git show "HEAD:bin/install_common_templates_to_helm.sh" >"$PARENT_DIR/install_patch_files/ric-dep/bin/install_common_templates_to_helm.sh.previous"
 
 # The following patches ensure that the e2term RMR has "alpha"
 echo "Patching getConfigmap.go and configmap.yaml so that E2 nodes don't disconnect..."
-cd "ric-dep/depRicKubernetesOperator/internal/controller"
-git restore getConfigmap.go
-if [ ! -f "getConfigmap.previous.go" ]; then
-    echo "Patching getConfigmap.go..."
-    if ! command -v dos2unix &>/dev/null; then
-        echo "Package \"dos2unix\" not found, installing..."
-        sudo env $APTVARS apt-get install -y dos2unix
-    fi
-    dos2unix getConfigmap.go
-    cp getConfigmap.go getConfigmap.previous.go
-    cp getConfigmap.previous.go "$PARENT_DIR/install_patch_files/ric-dep/depRicKubernetesOperator/internal/controller/getConfigmap.previous.go"
+if ! git apply --reverse --check --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/depRicKubernetesOperator/internal/controller/getConfigmap.go.patch" 2>/dev/null; then
+    git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/depRicKubernetesOperator/internal/controller/getConfigmap.go.patch"
 fi
-git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/depRicKubernetesOperator/internal/controller/getConfigmap.go.patch"
-cd "$PARENT_DIR"
-cd "ric-dep/helm/e2mgr/templates"
-git restore configmap.yaml
-cp configmap.yaml "$PARENT_DIR/install_patch_files/ric-dep/helm/e2mgr/templates/configmap.previous.yaml"
-git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/helm/e2mgr/templates/configmap.yaml.patch"
-cd "$PARENT_DIR"
-cd "ric-dep/new-installer/helm/charts/nearrtric/e2mgr/templates"
-git restore configmap.yaml
-cp configmap.yaml "$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.previous.yaml"
-git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.yaml.patch"
-cd "$PARENT_DIR"
+git show "HEAD:depRicKubernetesOperator/internal/controller/getConfigmap.go" >"$PARENT_DIR/install_patch_files/ric-dep/depRicKubernetesOperator/internal/controller/getConfigmap.previous.go"
+
+if ! git apply --reverse --check --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/helm/e2mgr/templates/configmap.yaml.patch" 2>/dev/null; then
+    git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/helm/e2mgr/templates/configmap.yaml.patch"
+fi
+git show "HEAD:helm/e2mgr/templates/configmap.yaml" >"$PARENT_DIR/install_patch_files/ric-dep/helm/e2mgr/templates/configmap.previous.yaml"
+
+if ! git apply --reverse --check --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.yaml.patch" 2>/dev/null; then
+    git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.yaml.patch"
+fi
+git show "HEAD:new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.yaml" >"$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.previous.yaml"
+
+echo "Patching E2 termination seed routes..."
+if ! git apply --reverse --check --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/e2_bootstrap.patch" 2>/dev/null; then
+    git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/e2_bootstrap.patch"
+fi
 
 echo "Patching rtmgr route templates for valid and reliable E2 routes..."
-cd "ric-dep/helm/rtmgr/templates"
-git restore config.yaml
-cp config.yaml "$PARENT_DIR/install_patch_files/ric-dep/helm/rtmgr/templates/config.previous.yaml"
-git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/helm/rtmgr/templates/config.yaml.patch"
-git restore deployment.yaml
-cp deployment.yaml "$PARENT_DIR/install_patch_files/ric-dep/helm/rtmgr/templates/deployment.previous.yaml"
-git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/helm/rtmgr/templates/deployment.yaml.patch"
-cd "$PARENT_DIR"
-cd "ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates"
-git restore config.yaml
-cp config.yaml "$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/config.previous.yaml"
-git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/config.yaml.patch"
-git restore deployment.yaml
-cp deployment.yaml "$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.previous.yaml"
-git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.yaml.patch"
-cd "$PARENT_DIR"
+if ! git apply --reverse --check --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/helm/rtmgr/templates/config.yaml.patch" 2>/dev/null; then
+    git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/helm/rtmgr/templates/config.yaml.patch"
+fi
+git show "HEAD:helm/rtmgr/templates/config.yaml" >"$PARENT_DIR/install_patch_files/ric-dep/helm/rtmgr/templates/config.previous.yaml"
+
+if ! git apply --reverse --check --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/helm/rtmgr/templates/deployment.yaml.patch" 2>/dev/null; then
+    git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/helm/rtmgr/templates/deployment.yaml.patch"
+fi
+git show "HEAD:helm/rtmgr/templates/deployment.yaml" >"$PARENT_DIR/install_patch_files/ric-dep/helm/rtmgr/templates/deployment.previous.yaml"
+
+if ! git apply --reverse --check --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/config.yaml.patch" 2>/dev/null; then
+    git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/config.yaml.patch"
+fi
+git show "HEAD:new-installer/helm/charts/nearrtric/rtmgr/templates/config.yaml" >"$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/config.previous.yaml"
+
+if ! git apply --reverse --check --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.yaml.patch" 2>/dev/null; then
+    git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.yaml.patch"
+fi
+git show "HEAD:new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.yaml" >"$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.previous.yaml"
+
+# Remove unchanged backups from Go and Helm source directories
+if [ -f depRicKubernetesOperator/internal/controller/getConfigmap.previous.go ]; then
+    # Older installations saved the Go backup with Unix line endings
+    if ! cmp -s depRicKubernetesOperator/internal/controller/getConfigmap.previous.go "$PARENT_DIR/install_patch_files/ric-dep/depRicKubernetesOperator/internal/controller/getConfigmap.previous.go" &&
+        ! cmp -s depRicKubernetesOperator/internal/controller/getConfigmap.previous.go <(sed 's/\r$//' "$PARENT_DIR/install_patch_files/ric-dep/depRicKubernetesOperator/internal/controller/getConfigmap.previous.go"); then
+        echo "ERROR: Move depRicKubernetesOperator/internal/controller/getConfigmap.previous.go outside the source directory before continuing." >&2
+        exit 1
+    fi
+    rm depRicKubernetesOperator/internal/controller/getConfigmap.previous.go
+fi
+
+if [ -f helm/e2mgr/templates/configmap.previous.yaml ]; then
+    if ! cmp -s helm/e2mgr/templates/configmap.previous.yaml "$PARENT_DIR/install_patch_files/ric-dep/helm/e2mgr/templates/configmap.previous.yaml"; then
+        echo "ERROR: Move helm/e2mgr/templates/configmap.previous.yaml outside the source directory before continuing." >&2
+        exit 1
+    fi
+    rm helm/e2mgr/templates/configmap.previous.yaml
+fi
+
+if [ -f new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.previous.yaml ]; then
+    if ! cmp -s new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.previous.yaml "$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.previous.yaml"; then
+        echo "ERROR: Move new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.previous.yaml outside the source directory before continuing." >&2
+        exit 1
+    fi
+    rm new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.previous.yaml
+fi
+
+if [ -f helm/rtmgr/templates/config.previous.yaml ]; then
+    if ! cmp -s helm/rtmgr/templates/config.previous.yaml "$PARENT_DIR/install_patch_files/ric-dep/helm/rtmgr/templates/config.previous.yaml"; then
+        echo "ERROR: Move helm/rtmgr/templates/config.previous.yaml outside the source directory before continuing." >&2
+        exit 1
+    fi
+    rm helm/rtmgr/templates/config.previous.yaml
+fi
+
+if [ -f helm/rtmgr/templates/deployment.previous.yaml ]; then
+    if ! cmp -s helm/rtmgr/templates/deployment.previous.yaml "$PARENT_DIR/install_patch_files/ric-dep/helm/rtmgr/templates/deployment.previous.yaml"; then
+        echo "ERROR: Move helm/rtmgr/templates/deployment.previous.yaml outside the source directory before continuing." >&2
+        exit 1
+    fi
+    rm helm/rtmgr/templates/deployment.previous.yaml
+fi
+
+if [ -f new-installer/helm/charts/nearrtric/rtmgr/templates/config.previous.yaml ]; then
+    if ! cmp -s new-installer/helm/charts/nearrtric/rtmgr/templates/config.previous.yaml "$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/config.previous.yaml"; then
+        echo "ERROR: Move new-installer/helm/charts/nearrtric/rtmgr/templates/config.previous.yaml outside the source directory before continuing." >&2
+        exit 1
+    fi
+    rm new-installer/helm/charts/nearrtric/rtmgr/templates/config.previous.yaml
+fi
+
+if [ -f new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.previous.yaml ]; then
+    if ! cmp -s new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.previous.yaml "$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.previous.yaml"; then
+        echo "ERROR: Move new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.previous.yaml outside the source directory before continuing." >&2
+        exit 1
+    fi
+    rm new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.previous.yaml
+fi
 
 echo "Successfully patched ric-dep."

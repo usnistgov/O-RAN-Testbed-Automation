@@ -1,0 +1,146 @@
+diff --git a/lib/ran/csi_report/csi_report_on_puxch_helpers.cpp b/lib/ran/csi_report/csi_report_on_puxch_helpers.cpp
+index b7cf5c05ff..720db3eceb 100644
+--- a/lib/ran/csi_report/csi_report_on_puxch_helpers.cpp
++++ b/lib/ran/csi_report/csi_report_on_puxch_helpers.cpp
+@@ -533,9 +533,13 @@ csi_report_data ocudu::csi_report_unpack_cri_ssbri_rsrp(const csi_report_packed&
+     offset += sizes.cri;
+   }
+ 
+-  // Unpack RSRP. The RSRP value is expressed in 1 dB steps from [-140, -44] dBm with 7-bit bitwidth, as per TS 38.214
+-  // Section 5.2.1.4.3.
+-  int reference_rsrp = -140 + packed.extract(offset, sizes.rsrp);
++  // Unpack L1-RSRP according to TS38.133 Table 10.1.6.1-1.
++  unsigned reported_value = packed.extract(offset, sizes.rsrp);
++  if (reported_value < 16 || reported_value > 113) {
++    return {.valid = false};
++  }
++  // Use the -140 dBm boundary for the lowest accepted report level.
++  int reference_rsrp = reported_value == 16 ? -140 : static_cast<int>(reported_value) - 157;
+   result.rsrp_dBm.push_back(reference_rsrp);
+   offset += sizes.rsrp;
+ 
+@@ -611,10 +615,12 @@ csi_report_packed ocudu::csi_report_pack_cri_ssbri_rsrp(const csi_report_data&
+     csi_report_pack_field(packed, cri, sizes.cri);
+   }
+ 
+-  // The RSRP is expressed in 1 dB steps from -140 dBm, as per TS 38.214 Section 5.2.1.4.3.
++  // Pack L1-RSRP according to TS 38.133 Table 10.1.6.1-1.
+   const int reference_rsrp = data.rsrp_dBm.front();
+-  ocudu_assert(reference_rsrp >= -140, "The RSRP (i.e., {} dBm) is below -140 dBm.", reference_rsrp);
+-  csi_report_pack_field(packed, static_cast<unsigned>(reference_rsrp + 140), sizes.rsrp);
++  ocudu_assert(reference_rsrp >= -140 && reference_rsrp <= -44,
++               "The RSRP (i.e., {} dBm) is outside [-140, -44] dBm.",
++               reference_rsrp);
++  csi_report_pack_field(packed, static_cast<unsigned>(reference_rsrp + 157), sizes.rsrp);
+ 
+   // The differential RSRP is expressed in 2 dB steps below the reference RSRP, as per TS 38.214 Section 5.2.1.4.3.
+   for (unsigned i = 1; i != nof_reported_rs; ++i) {
+diff --git a/tests/unittests/ran/csi_report/csi_report_on_pucch_helpers_test.cpp b/tests/unittests/ran/csi_report/csi_report_on_pucch_helpers_test.cpp
+index a1877b3d25..5f8a274e4a 100644
+--- a/tests/unittests/ran/csi_report/csi_report_on_pucch_helpers_test.cpp
++++ b/tests/unittests/ran/csi_report/csi_report_on_pucch_helpers_test.cpp
+@@ -187,10 +187,9 @@ private:
+   {
+     unsigned nof_reported_rs = config.nof_reported_rs.value();
+ 
+-    // Pack first RSRP. The RSRP value is expressed in 1 dB steps from [-140, -44] dBm, as per TS 38.214
+-    // Section 5.2.1.4.3.
+-    uint8_t rsrp = rgen() % (140 - 44);
+-    unpacked.rsrp_dBm.push_back(-140 + rsrp);
++    // Use report levels that map to the valid L1-RSRP range.
++    uint8_t rsrp = 17 + rgen() % (140 - 44);
++    unpacked.rsrp_dBm.push_back(rsrp - 157);
+     packed.push_back(rsrp, 7);
+ 
+     // Pack the differential RSRP.
+@@ -581,3 +580,90 @@ static std::vector<csi_report_configuration> generate_test_cases()
+ static const std::vector<CsiReportUnpackingParams> test_cases = generate_test_cases();
+ 
+ INSTANTIATE_TEST_SUITE_P(CsiReportPucchHelpersTest, CsiReportPucchFixture, ::testing::ValuesIn(test_cases));
++
++TEST(CsiReportPucchHelpersTest, RsrpMapping)
++{
++  const csi_report_configuration configuration{
++      .nof_csi_rs_resources = 1,
++      .nof_reported_rs      = 1,
++      .pmi_codebook         = std::monostate{},
++      .ri_restriction       = {},
++      .quantities           = csi_report_quantities::cri_rsrp,
++      .subband              = std::nullopt,
++  };
++
++  for (unsigned reported_value = 16; reported_value <= 113; ++reported_value) {
++    SCOPED_TRACE(reported_value);
++
++    csi_report_packed packed;
++    packed.push_back(reported_value, 7);
++
++    csi_report_data unpacked = csi_report_unpack_pucch(packed, configuration);
++    int expected_rsrp = reported_value == 16 ? -140 : static_cast<int>(reported_value) - 157;
++
++    ASSERT_TRUE(unpacked.valid);
++    ASSERT_EQ(unpacked.rsrp_dBm.size(), 1U);
++    EXPECT_EQ(unpacked.rsrp_dBm.front(), expected_rsrp);
++    EXPECT_EQ(csi_report_pack_pucch(unpacked, configuration).extract(0, 7), reported_value == 16 ? 17U : reported_value);
++  }
++}
++
++TEST(CsiReportPucchHelpersTest, InvalidRsrpValues)
++{
++  const csi_report_configuration configuration{
++      .nof_csi_rs_resources = 1,
++      .nof_reported_rs      = 1,
++      .pmi_codebook         = std::monostate{},
++      .ri_restriction       = {},
++      .quantities           = csi_report_quantities::cri_rsrp,
++      .subband              = std::nullopt,
++  };
++
++  for (unsigned reported_value = 0; reported_value != 128; ++reported_value) {
++    if (reported_value >= 16 && reported_value <= 113) {
++      continue;
++    }
++    SCOPED_TRACE(reported_value);
++
++    csi_report_packed packed;
++    packed.push_back(reported_value, 7);
++
++    csi_report_data unpacked = csi_report_unpack_pucch(packed, configuration);
++    EXPECT_FALSE(unpacked.valid);
++    EXPECT_TRUE(unpacked.rsrp_dBm.empty());
++  }
++}
++
++TEST(CsiReportPucchHelpersTest, DifferentialRsrp)
++{
++  const csi_report_configuration configuration{
++      .nof_csi_rs_resources = 8,
++      .nof_reported_rs      = 4,
++      .pmi_codebook         = std::monostate{},
++      .ri_restriction       = {},
++      .quantities           = csi_report_quantities::cri_rsrp,
++      .subband              = std::nullopt,
++  };
++
++  csi_report_packed packed;
++  for (unsigned cri : {1U, 3U, 5U, 7U}) {
++    packed.push_back(cri, 3);
++  }
++  packed.push_back(60U, 7);
++  packed.push_back(0U, 4);
++  packed.push_back(1U, 4);
++  packed.push_back(15U, 4);
++
++  csi_report_data unpacked = csi_report_unpack_pucch(packed, configuration);
++  ASSERT_TRUE(unpacked.valid);
++  ASSERT_EQ(unpacked.cri.size(), 4U);
++  ASSERT_EQ(unpacked.rsrp_dBm.size(), 4U);
++  EXPECT_EQ(unpacked.cri[0], 1U);
++  EXPECT_EQ(unpacked.cri[1], 3U);
++  EXPECT_EQ(unpacked.cri[2], 5U);
++  EXPECT_EQ(unpacked.cri[3], 7U);
++  EXPECT_EQ(unpacked.rsrp_dBm[0], -97);
++  EXPECT_EQ(unpacked.rsrp_dBm[1], -97);
++  EXPECT_EQ(unpacked.rsrp_dBm[2], -99);
++  EXPECT_EQ(unpacked.rsrp_dBm[3], -127);
++}

@@ -1,0 +1,18 @@
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -58,6 +58,7 @@
+ COPY testfile1.txt testfile1.txt
+ COPY testfile2.txt testfile2.txt
+
++ARG QEMU_GUEST_BASE
+ RUN wget -nv --no-check-certificate https://dl.google.com/go/go1.18.linux-amd64.tar.gz \
+      && tar -xf go1.18.linux-amd64.tar.gz \
+      && rm -f go*.gz
+@@ -77,5 +78,7 @@
+ ENV LD_LIBRARY_PATH=/usr/local/lib
+ ENV C_INCLUDE_PATH=/usr/local/include
+ COPY entripoint.sh entripoint.sh
++ARG QEMU_GUEST_BASE
++ENV QEMU_GUEST_BASE=${QEMU_GUEST_BASE}
+ ENTRYPOINT ["env","LD_LIBRARY_PATH=/usr/local/lib","./entripoint.sh"]
+ #ENTRYPOINT ["env","LD_LIBRARY_PATH=/usr/local/lib","f1apHelper/f1apServer","./kpimon"]

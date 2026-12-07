@@ -87,13 +87,10 @@ fi
 # Send a graceful shutdown signal to the gNodeB process
 if [ -z "$SELECTOR" ]; then
     sudo pkill -f "[n]r-softmodem" >/dev/null 2>&1
-    if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ] && pgrep -f "[z]mq_channel_emulator\.py" >/dev/null; then
-        echo "Stopping ZeroMQ Channel Emulator..."
-        sudo pkill -f "[z]mq_channel_emulator\.py" >/dev/null 2>&1
+    if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
+        sudo ./install_scripts/stop_zmq_channel_emulator.sh
     fi
-    if [ -t 0 ]; then
-        stty sane || true
-    fi
+    stty sane || true
 else
     # Find all nr-softmodem processes with -O <config> argument
     pgrep -af "nr-softmodem.*-O" | while read -r LINE; do
@@ -114,7 +111,7 @@ fi
 COUNT=0
 MAX_COUNT=5
 sleep 1
-while [ $COUNT -lt $MAX_COUNT ]; do
+while [ "$COUNT" -lt "$MAX_COUNT" ]; do
     IS_RUNNING=$(./is_running.sh)
     if [ -z "$SELECTOR" ]; then
         if echo "$IS_RUNNING" | grep -q "gNodeB: NOT_RUNNING" &&
@@ -143,13 +140,8 @@ done
 if [ -z "$SELECTOR" ]; then
     echo "The gNodeB did not stop in time, sending forceful kill signal..."
     sudo pkill -9 -f "[n]r-softmodem" >/dev/null 2>&1
-    if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
-        sudo pkill -9 -f "[z]mq_channel_emulator\.py" >/dev/null 2>&1
-    fi
     remove_all_du_namespaces
-    if [ -t 0 ]; then
-        stty sane || true
-    fi
+    stty sane || true
 else
     echo "The gNodeB component '$SELECTOR' did not stop in time, sending forceful kill signal..."
     # Find all nr-softmodem processes with -O <config> argument

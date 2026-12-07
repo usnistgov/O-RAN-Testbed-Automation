@@ -1,0 +1,84 @@
+{{- define "sample-ics.kafka-container" -}}
+command: ["/bin/sh", "-ec"]
+args:
+  - |
+    umask 077
+    CONFIG_DIR=$(mktemp -d)
+    cat >"$CONFIG_DIR/config.properties" <<EOF
+    bootstrap.servers={{ .Values.kafka.host }}:{{ .Values.kafka.port }}
+    security.protocol=SSL
+    ssl.truststore.type=PEM
+    ssl.truststore.location=/kafka/ca.crt
+    ssl.keystore.type=PKCS12
+    ssl.keystore.location=/kafka/user.p12
+    ssl.keystore.password=$(cat /kafka/user.password)
+    group.id={{ .Release.Name }}
+    default.topic={{ .Values.kafka.topic }}
+    auto.offset.reset=earliest
+    enable.idempotence=false
+    key.serializer=org.apache.kafka.common.serialization.StringSerializer
+    value.serializer=org.apache.kafka.common.serialization.StringSerializer
+    key.deserializer=org.apache.kafka.common.serialization.StringDeserializer
+    value.deserializer=org.apache.kafka.common.serialization.StringDeserializer
+    EOF
+    exec java -Dloader.path="$CONFIG_DIR" -cp {{ if .Values.producer }}producer{{ else }}consumer{{ end }}-0.0.1.jar org.springframework.boot.loader.launch.PropertiesLauncher
+volumeMounts:
+  - name: kafka
+    mountPath: /kafka
+    readOnly: true
+{{- end }}
+{{- define "sample-ics.kafka-volumes" -}}
+volumes:
+  - name: kafka
+    projected:
+      defaultMode: 0400
+      sources:
+        - secret:
+            name: onap-strimzi-cluster-ca-cert
+            items:
+              - key: ca.crt
+                path: ca.crt
+        - secret:
+            name: {{ .Release.Name }}
+            items:
+              - key: user.p12
+                path: user.p12
+              - key: user.password
+                path: user.password
+{{- end }}
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaUser
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    strimzi.io/cluster: onap-strimzi
+spec:
+  authentication:
+    type: tls
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: {{ .Values.kafka.topic }}
+        operations: {{ if .Values.producer }}[Write, Describe]{{ else }}[Read, Describe]{{ end }}
+      {{- if .Values.consumer }}
+      - resource:
+          type: group
+          name: {{ .Release.Name }}
+        operations: [Read, Describe]
+      {{- end }}
+{{- if .Values.producer }}
+---
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaTopic
+metadata:
+  name: {{ .Values.kafka.topic }}
+  labels:
+    strimzi.io/cluster: onap-strimzi
+spec:
+  replicas: 1
+  partitions: 1
+  config:
+    retention.ms: 3600000
+{{- end }}

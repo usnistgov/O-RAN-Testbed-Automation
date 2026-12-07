@@ -51,7 +51,7 @@ if [ -f "$SCRIPT_DIR/openairinterface5g/cmake_targets/ran_build/build/libtelnets
     TELNET_ADDRESS=127.0.0.1
     TELNET_PORT=9099
     ADDITIONAL_FLAGS="$ADDITIONAL_FLAGS --telnetsrv"
-    ADDITIONAL_FLAGS="$ADDITIONAL_FLAGS --telnetsrv.shrmod ci,o1"
+    ADDITIONAL_FLAGS="$ADDITIONAL_FLAGS --telnetsrv.shrmod ci"
     ADDITIONAL_FLAGS="$ADDITIONAL_FLAGS --telnetsrv.listenaddr $TELNET_ADDRESS"
     ADDITIONAL_FLAGS="$ADDITIONAL_FLAGS --telnetsrv.listenport $TELNET_PORT"
     #ADDITIONAL_FLAGS="$ADDITIONAL_FLAGS --telnetsrv.listenstdin 1" # Uncomment to make terminal interactive

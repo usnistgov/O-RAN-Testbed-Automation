@@ -33,10 +33,6 @@ set -e
 
 USE_SRSRAN_UE=false # Experimental
 USE_ZMQ_CHANNEL_EMULATOR=false
-SHOW_ZMQ_CHANNEL_EMULATOR_GUI=true
-if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
-    SHOW_ZMQ_CHANNEL_EMULATOR_GUI=false
-fi
 
 APTVARS="NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive"
 if ! command -v realpath &>/dev/null; then
@@ -75,7 +71,7 @@ if [ "$USE_SRSRAN_UE" = "true" ]; then
     # UE_READY_MESSAGE="Attaching UE..." # srsRAN_4G
 fi
 
-RUN_TELNET_SESSION_AFTER=true
+USE_HANDOVER_XAPP=false
 NUM_UES=1
 NUM_DUS=2
 RUN_XAPP_KPM_MONITOR=true
@@ -112,7 +108,7 @@ while [[ $# -gt 0 ]]; do
         shift 2
         ;;
     *)
-        echo "Unknown argument: $1"
+        echo "ERROR: Unknown argument: $1"
         exit 1
         ;;
     esac
@@ -138,6 +134,10 @@ fi
 cd "$SCRIPT_DIR"
 
 if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
+    if [ -n "$(./Next_Generation_Node_B/install_scripts/get_zmq_channel_emulator_config.sh --pids)" ]; then
+        echo "The ZeroMQ Channel Emulator is already running. When it is no longer in use, run $SCRIPT_DIR/Next_Generation_Node_B/install_scripts/stop_zmq_channel_emulator.sh before starting the handover scenario." >&2
+        exit 1
+    fi
     mapfile -t CHANNEL_EMULATOR_UE_NUMBERS < <(./Next_Generation_Node_B/install_scripts/get_zmq_channel_emulator_config.sh --ues)
     mapfile -t CHANNEL_EMULATOR_CELL_NUMBERS < <(./Next_Generation_Node_B/install_scripts/get_zmq_channel_emulator_config.sh --cells)
     if [ "$NUM_UES" != "${#CHANNEL_EMULATOR_UE_NUMBERS[@]}" ] || [ "$NUM_DUS" != "${#CHANNEL_EMULATOR_CELL_NUMBERS[@]}" ]; then
@@ -176,12 +176,30 @@ if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
     fi
 fi
 
+HANDOVER_XAPP_PID=""
+HANDOVER_SCRIPTS_DIR="$SCRIPT_DIR/RAN_Intelligent_Controllers/Flexible-RIC/additional_scripts"
+if [ "$USE_HANDOVER_XAPP" = "true" ]; then
+    HANDOVER_XAPP="$SCRIPT_DIR/RAN_Intelligent_Controllers/Flexible-RIC/flexric/build/examples/xApp/c/handover/xapp_handover_trigger"
+    if [ ! -x "$HANDOVER_XAPP" ]; then
+        echo "ERROR: Handover xApp was not found. Please run RAN_Intelligent_Controllers/Flexible-RIC/full_install.sh first."
+        exit 1
+    fi
+    if [ ! -f "$SCRIPT_DIR/Next_Generation_Node_B/configs/split_cu.conf" ] || ! grep -q '^[[:space:]]*e2_agent[[:space:]]*=' "$SCRIPT_DIR/Next_Generation_Node_B/configs/split_cu.conf"; then
+        echo "ERROR: E2 is not enabled in the CU configuration. Please run ./generate_configurations.sh first."
+        exit 1
+    fi
+fi
+
 # Upon exit, gracefully stop all components and fix console in case it breaks
 trap '
     EXIT_STATUS=$?
     trap - EXIT SIGINT SIGTERM
     stty sane || true
     echo "#################################  STOPPING... #################################"
+    if [ -n "${HANDOVER_XAPP_PID:-}" ] && kill -0 "$HANDOVER_XAPP_PID" 2>/dev/null; then
+        kill "$HANDOVER_XAPP_PID" 2>/dev/null || true
+        wait "$HANDOVER_XAPP_PID" 2>/dev/null || true
+    fi
     "$SCRIPT_DIR/stop.sh" || true
     stty sane || true
     exit "$EXIT_STATUS"
@@ -206,7 +224,7 @@ cd ../..
 echo
 echo -n "Waiting for AMF to be ready"
 attempt=0
-while ! ./5G_Core_Network/is_amf_ready.sh | grep -q "true"; do
+while ! "$SCRIPT_DIR/5G_Core_Network/is_amf_ready.sh" | grep -q "true"; do
     echo -n "."
     sleep 0.5
     attempt=$((attempt + 1))
@@ -220,7 +238,11 @@ echo -e "\nAMF is ready."
 cd Next_Generation_Node_B
 if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
     echo
-    ./install_scripts/run_zmq_channel_emulator.sh --show-ui "$SHOW_ZMQ_CHANNEL_EMULATOR_GUI"
+    if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+        ./install_scripts/run_zmq_channel_emulator.sh --gui
+    else
+        ./install_scripts/run_zmq_channel_emulator.sh
+    fi
 else
     echo
     echo "Running CU..."
@@ -266,7 +288,7 @@ start_ue() {
         fi
         if [ -f "logs/ue${UE_ID}_stdout.txt" ] && grep -q "State = NR_RRC_CONNECTED" "logs/ue${UE_ID}_stdout.txt"; then
             break
-        elif ! ./is_running.sh | grep -Eq "(^|[ (])ue${UE_ID}([ )]|$)"; then
+        elif ! "$SCRIPT_DIR/User_Equipment/is_running.sh" | grep -Eq "(^|[ (])ue${UE_ID}([ )]|$)"; then
             echo "ERROR: Could not start UE $UE_ID. Check logs/ue${UE_ID}_stdout.txt for more information."
             exit 1
         fi
@@ -289,7 +311,7 @@ wait_for_ue_to_connect() {
             echo "UE $UE_ID did not establish a PDU session after 60 seconds, exiting..."
             exit 1
         fi
-        if ! "$UE_DIRECTORY/is_running.sh" | grep -Eq "(^|[ (])ue${UE_ID}([ )]|$)" || ! ./Next_Generation_Node_B/is_running.sh | grep -Eq "(^|[ (])du1([ )]|$)"; then
+        if ! "$UE_DIRECTORY/is_running.sh" | grep -Eq "(^|[ (])ue${UE_ID}([ )]|$)" || ! "$SCRIPT_DIR/Next_Generation_Node_B/is_running.sh" | grep -Eq "(^|[ (])du1([ )]|$)"; then
             echo "ERROR: DU 1 or UE $UE_ID may not be running. Check logs for more information."
             exit 1
         fi
@@ -337,7 +359,7 @@ if [ "$USE_ZMQ_CHANNEL_EMULATOR" != "true" ]; then
             echo "DU 1 did not start after 60 seconds, exiting..."
             exit 1
         fi
-        if ! ./is_running.sh | grep -Eq "(^|[ (])du1([ )]|$)"; then
+        if ! "$SCRIPT_DIR/Next_Generation_Node_B/is_running.sh" | grep -Eq "(^|[ (])du1([ )]|$)"; then
             echo "ERROR: Could not start DU 1. Check logs/split_du1_stdout.txt for more information."
             exit 1
         fi
@@ -380,7 +402,7 @@ if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
                 echo "DU $DU_ID did not start after 60 seconds, exiting..."
                 exit 1
             fi
-            if ! ./is_running.sh | grep -Eq "(^|[ (])du${DU_ID}([ )]|$)"; then
+            if ! "$SCRIPT_DIR/Next_Generation_Node_B/is_running.sh" | grep -Eq "(^|[ (])du${DU_ID}([ )]|$)"; then
                 echo "ERROR: Could not start DU $DU_ID. Check $LOG_FILE for more information."
                 exit 1
             fi
@@ -425,7 +447,7 @@ if [ "$USE_ZMQ_CHANNEL_EMULATOR" != "true" ]; then
                 echo "DU $DU_ID did not start after 60 seconds, exiting..."
                 exit 1
             fi
-            if ! ./is_running.sh | grep -Eq "(^|[ (])du${DU_ID}([ )]|$)"; then
+            if ! "$SCRIPT_DIR/Next_Generation_Node_B/is_running.sh" | grep -Eq "(^|[ (])du${DU_ID}([ )]|$)"; then
                 echo "ERROR: Could not start DU $DU_ID. Check logs/split_du${DU_ID}_stdout.txt for more information."
                 exit 1
             fi
@@ -453,6 +475,28 @@ if [ "$RUN_XAPP_KPM_MONITOR" = true ]; then
     cd ../../..
 fi
 
+if [ "$USE_HANDOVER_XAPP" = "true" ]; then
+    HANDOVER_XAPP_LOG="$SCRIPT_DIR/RAN_Intelligent_Controllers/Flexible-RIC/logs/xapp_handover_trigger_stdout.txt"
+    mkdir -p "$(dirname "$HANDOVER_XAPP_LOG")"
+    "$HANDOVER_SCRIPTS_DIR/run_xapp_handover_trigger.sh" >"$HANDOVER_XAPP_LOG" 2>&1 &
+    HANDOVER_XAPP_PID=$!
+    ATTEMPT=0
+    until ss -ltnH 'sport = :49160' | grep -q .; do
+        if ! kill -0 "$HANDOVER_XAPP_PID" 2>/dev/null; then
+            echo "ERROR: Could not start the handover xApp."
+            tail -n 10 "$HANDOVER_XAPP_LOG"
+            exit 1
+        fi
+        sleep 0.2
+        ATTEMPT=$((ATTEMPT + 1))
+        if [ "$ATTEMPT" -ge 50 ]; then
+            echo "ERROR: Handover xApp did not become ready after 10 seconds."
+            tail -n 10 "$HANDOVER_XAPP_LOG"
+            exit 1
+        fi
+    done
+fi
+
 echo
 echo
 echo "Successfully started all components."
@@ -460,7 +504,7 @@ echo
 echo
 ./is_running.sh
 
-if [ "$RUN_TELNET_SESSION_AFTER" = true ]; then
+if [ "$USE_HANDOVER_XAPP" != "true" ]; then
     # if ! command -v rlwrap &>/dev/null; then
     #     echo "Package \"rlwrap\" not found, installing..."
     #     sudo env $APTVARS apt-get install -y rlwrap
@@ -503,8 +547,5 @@ if [ "$RUN_TELNET_SESSION_AFTER" = true ]; then
     exec 3<&-
     exec 3>&-
 else
-    echo "Successfully started all components. Waiting for user to terminate the script (press Ctrl+C to exit)..."
-    while true; do
-        sleep 10
-    done
+    "$HANDOVER_SCRIPTS_DIR/run_interactive_handover.sh" --ran oai
 fi

@@ -53,7 +53,7 @@ usage() {
     echo "    For example: $0 --ues 4,5,6 --cells 1,2"
 }
 
-while [ $# -gt 0 ]; do
+while [[ $# -gt 0 ]]; do
     case "$1" in
     -h | --help)
         usage

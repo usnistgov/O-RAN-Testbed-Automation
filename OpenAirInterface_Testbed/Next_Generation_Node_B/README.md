@@ -5,6 +5,7 @@ The Next Generation Node B (gNodeB) is a 5G base station configured with Duranta
 ## Usage
 
 - **Compile**: Use `./full_install.sh` to build and install the gNodeB software.
+- **Tests**: Use `./run_tests.sh` to build and run UE and gNodeB tests separately from installation.
 - **Generate Configurations**: Use `./generate_configurations.sh` to create configuration files.
   - The script automatically retrieves the 5G Core Network's AMF address. If it is not found locally, the script will prompt the user to enter the address manually.
   - Configuration files can be accessed and modified in the `configs` directory.
@@ -34,11 +35,13 @@ This gNodeB supports an optional telnet server for monitoring and controlling th
 
 ### Telnet Connection to O1 Interface
 
-The gNodeB can also be monitored and controlled remotely using the OpenAirInterface O1 adapter [\[7\]][oai-o1-adapter], which runs as a Docker container. Management scripts for the O1 adapter container are located in the `additional_scripts/` directory. Use `./install_o1_adapter.sh` to configure and build the adapter, `./run_o1_adapter.sh` to start the container which connects to the gNodeB's telnet server, `./stop_o1_adapter.sh` to stop the container, and `./uninstall_o1_adapter.sh` to uninstall it. While running, the endpoint `127.0.0.1:830` can be connected to over NETCONF for Non-RT RIC KPM monitoring and RIC control. Endpoints can be configured by updating the variables set in `install_o1_adapter.sh` (which modifies `o1-adapter/docker/config/config.json`), then re-installing the O1 adapter.
+The OpenAirInterface O1 adapter [\[7\]][oai-o1-adapter] runs as a Docker container and connects to the gNodeB's telnet server. Management scripts for the O1 adapter container are located in the `additional_scripts/` directory. Use `./install_o1_adapter.sh` to configure and build the adapter, `./run_o1_adapter.sh` to start the container, `./stop_o1_adapter.sh` to stop the container, and `./uninstall_o1_adapter.sh` to uninstall it. If the gNodeB was running before installing the adapter, restart it to make the telnet connection available. The configured NETCONF endpoint is `127.0.0.1:830`. Endpoints can be configured by updating the variables set in `install_o1_adapter.sh` (which modifies `o1-adapter/docker/config/config.json`), then re-installing the O1 adapter.
+
+**Current limitations:** Cell statistics are retrieved from the monolithic gNodeB rather than the split CU. The currently supported versions of Duranta and the O1 adapter have incompatible statistics formats, preventing live cell data retrieval over NETCONF.
 
 ## ImScope
 
-ImScope can be built for the gNodeB and UE by setting `USE_IMSCOPE=true` in their respective `full_install.sh` scripts before running them. Set `USE_IMSCOPE=true` in `../run.sh`, or pass `--imscope` or `--no-imscope` to `../run.sh` to override the runtime setting. The "Save IQ" button saves captured I/Q data to CSV files in `openairinterface5g/cmake_targets/ran_build/build/`. For more information, see the Duranta documentation [[8]][duranta-imscope].
+ImScope can be built for the gNodeB by setting `USE_IMSCOPE=true` in `full_install.sh` before running it. Runtime ImScope is disabled by default. Set `USE_CELL_IMSCOPE=true` in `../run.sh`, or pass `--cell-imscope` to `../run.sh`, to enable gNodeB ImScope at runtime. The "Save IQ" button saves captured I/Q data to CSV files in `openairinterface5g/cmake_targets/ran_build/build/`. For more information, see the Duranta documentation [[8]][gh-duranta-imscope].
 
 
 <details>
@@ -52,8 +55,8 @@ ImScope can be built for the gNodeB and UE by setting `USE_IMSCOPE=true` in thei
 
 ```bash
 sed -i 's/^USE_IMSCOPE=.*$/USE_IMSCOPE=true/' full_install.sh
-sed -i 's/^USE_IMSCOPE=.*$/USE_IMSCOPE=true/' ../User_Equipment/full_install.sh
-sed -i 's/^USE_IMSCOPE=.*$/USE_IMSCOPE=true/' ../run.sh
+sed -i 's/^USE_CELL_IMSCOPE=.*$/USE_CELL_IMSCOPE=true/' ../run.sh
+sed -i 's/^IMSCOPE_ENABLED=.*$/IMSCOPE_ENABLED=true/' run_gdb.sh
 ```
 
 </details>
@@ -64,11 +67,13 @@ sed -i 's/^USE_IMSCOPE=.*$/USE_IMSCOPE=true/' ../run.sh
 
 ```bash
 sed -i 's/^USE_IMSCOPE=.*$/USE_IMSCOPE=false/' full_install.sh
-sed -i 's/^USE_IMSCOPE=.*$/USE_IMSCOPE=false/' ../User_Equipment/full_install.sh
-sed -i 's/^USE_IMSCOPE=.*$/USE_IMSCOPE=false/' ../run.sh
+sed -i 's/^USE_CELL_IMSCOPE=.*$/USE_CELL_IMSCOPE=false/' ../run.sh
+sed -i 's/^IMSCOPE_ENABLED=.*$/IMSCOPE_ENABLED=false/' run_gdb.sh
 ```
 
 </details>
+
+For UE ImScope, see the User Equipment README [\[9\]][ue-imscope].
 
 
 ## References
@@ -80,7 +85,8 @@ sed -i 's/^USE_IMSCOPE=.*$/USE_IMSCOPE=false/' ../run.sh
 5. ZeroMQ. Duranta. [https://github.com/duranta-project/openairinterface5g/blob/develop/radio/zmq/README.md][zeromq-duranta]
 6. Starting the softmodem with the telnet server. Duranta. [https://github.com/duranta-project/openairinterface5g/blob/develop/common/utils/telnetsrv/DOC/telnetusage.md][duranta-telnet]
 7. OAI O1 Adapter. OpenAirInterface. [https://gitlab.eurecom.fr/oai/o1-adapter][oai-o1-adapter]
-8. ImScope. Duranta. [https://github.com/duranta-project/openairinterface5g/blob/develop/openair1/PHY/TOOLS/readme.md?ref_type=heads#imscope][duranta-imscope]
+8. ImScope. Duranta. [https://github.com/duranta-project/openairinterface5g/blob/develop/openair1/PHY/TOOLS/readme.md?ref_type=heads#imscope][gh-duranta-imscope]
+9. Duranta User Equipment. [README.md][ue-imscope]
 
 <!-- References -->
 
@@ -91,4 +97,5 @@ sed -i 's/^USE_IMSCOPE=.*$/USE_IMSCOPE=false/' ../run.sh
 [zeromq-duranta]: https://github.com/duranta-project/openairinterface5g/blob/develop/radio/zmq/README.md
 [duranta-telnet]: https://github.com/duranta-project/openairinterface5g/blob/develop/common/utils/telnetsrv/DOC/telnetusage.md
 [oai-o1-adapter]: https://gitlab.eurecom.fr/oai/o1-adapter
-[duranta-imscope]: https://github.com/duranta-project/openairinterface5g/blob/develop/openair1/PHY/TOOLS/readme.md?ref_type=heads#imscope
+[gh-duranta-imscope]: https://github.com/duranta-project/openairinterface5g/blob/develop/openair1/PHY/TOOLS/readme.md?ref_type=heads#imscope
+[ue-imscope]: ../User_Equipment/README.md#imscope

@@ -31,6 +31,7 @@
 # Exit immediately if a command fails
 set -e
 
+# Script directory from the called path, including symlinks
 SCRIPT_DIR="$(cd "$(dirname "$0")" >/dev/null 2>&1 && pwd)"
 PARENT_DIR=$(dirname "$SCRIPT_DIR")
 BASE_SUBNET="10.201.0.0/16"
@@ -43,7 +44,7 @@ usage() {
     echo "Usage: $0 [--output FILE] [--cells 1] [--ues 1,2,3]"
 }
 
-while [ $# -gt 0 ]; do
+while [[ $# -gt 0 ]]; do
     case "$1" in
     --output)
         if [ $# -lt 2 ] || [ -z "$2" ]; then
@@ -155,10 +156,10 @@ if [ "$NUMPY_MAJOR" -ge 2 ]; then
 fi
 
 grcc -o "$ZMQ_DIR" "$GRC_FILE"
-mv "$ZMQ_DIR/multi_ue_scenario.py" "$OUTPUT"
+BROKER_FILE="$ZMQ_DIR/multi_ue_scenario.py"
 
-if [ ! -f "$OUTPUT" ]; then
-    echo "Failed to locate $OUTPUT after generation."
+if [ ! -f "$BROKER_FILE" ]; then
+    echo "Failed to locate $BROKER_FILE after generation."
     exit 1
 fi
 
@@ -173,7 +174,7 @@ while true; do
     PORT_TX=$((2101 + (UE_NUMBER - 1) * 100))
 
     # Stop when the UE endpoint does not exist in the broker graph
-    if ! grep -qE "'tcp://(127\\.0\\.0\\.1|\*):$PORT_RX'" "$OUTPUT"; then
+    if ! grep -qE "'tcp://(127\\.0\\.0\\.1|\*):$PORT_RX'" "$BROKER_FILE"; then
         break
     fi
 
@@ -184,24 +185,24 @@ while true; do
     CHANNEL_EMULATOR_CONFIG=$(printf '# UE_CONFIG: %s %s %s %s\n%s' "$UE_NUMBER" "$PORT_RX" "$PORT_TX" "$UE_IP" "$CHANNEL_EMULATOR_CONFIG")
 
     # UE RX: broker should listen on all interfaces in the host namespace
-    sed -i "s|'tcp://127\\.0\\.0\\.1:$PORT_RX'|'tcp://*:$PORT_RX'|g" "$OUTPUT"
+    sed -i "s|'tcp://127\\.0\\.0\\.1:$PORT_RX'|'tcp://*:$PORT_RX'|g" "$BROKER_FILE"
 
     # UE TX: force broker to connect to current UE namespace IP every run
-    sed -i "s|'tcp://127\\.0\\.0\\.1:$PORT_TX'|'tcp://$UE_IP:$PORT_TX'|g" "$OUTPUT"
-    sed -i "s|'tcp://10\\.[0-9]\\+\\.[0-9]\\+\\.[0-9]\\+:$PORT_TX'|'tcp://$UE_IP:$PORT_TX'|g" "$OUTPUT"
+    sed -i "s|'tcp://127\\.0\\.0\\.1:$PORT_TX'|'tcp://$UE_IP:$PORT_TX'|g" "$BROKER_FILE"
+    sed -i "s|'tcp://10\\.[0-9]\\+\\.[0-9]\\+\\.[0-9]\\+:$PORT_TX'|'tcp://$UE_IP:$PORT_TX'|g" "$BROKER_FILE"
 
     UE_NUMBER=$((UE_NUMBER + 1))
 done
 
 GENERATED_UE_COUNT=$((UE_NUMBER - 1))
 if [ "$GENERATED_UE_COUNT" -ne 3 ]; then
-    rm -f "$OUTPUT"
+    rm -f "$BROKER_FILE"
     echo "ERROR: The OCUDU flowgraph contains $GENERATED_UE_COUNT UE endpoints instead of 3."
     exit 1
 fi
 
-if ! grep -q '^# GNU Radio version:' "$OUTPUT"; then
-    rm -f "$OUTPUT"
+if ! grep -q '^# GNU Radio version:' "$BROKER_FILE"; then
+    rm -f "$BROKER_FILE"
     echo "ERROR: GNU Radio header not found in the generated OCUDU flowgraph."
     exit 1
 fi
@@ -212,7 +213,11 @@ awk -v config="$CHANNEL_EMULATOR_CONFIG" '
         print config
         inserted = 1
     }
-' "$OUTPUT" >"$OUTPUT.tmp"
-mv "$OUTPUT.tmp" "$OUTPUT"
+' "$BROKER_FILE" >"$BROKER_FILE.tmp"
+mv "$BROKER_FILE.tmp" "$BROKER_FILE"
+
+if [ "$(basename "$OUTPUT")" != "multi_ue_scenario.py" ]; then
+    ln -sfnT multi_ue_scenario.py "$OUTPUT"
+fi
 
 echo "Successfully synchronized ZMQ Broker Python script for $GENERATED_UE_COUNT UEs."

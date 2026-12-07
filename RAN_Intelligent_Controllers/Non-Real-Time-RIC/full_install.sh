@@ -41,7 +41,33 @@ CURRENT_DIR=$(pwd)
 SCRIPT_DIR=$(dirname "$(realpath "$0")")
 cd "$SCRIPT_DIR"
 
+ASSUME_YES=false
+for ARG in "$@"; do
+    case "$ARG" in
+    -y | --yes) ASSUME_YES=true ;;
+    esac
+done
+
 echo "Installing Non-Real-Time RAN Intelligent Controller (O-RAN SC)..."
+
+# Check CPU topology compatibility
+CPU_TOPOLOGY_AVAILABLE=false
+for CPU in /sys/devices/system/cpu/cpu[0-9]*; do
+    if [ -r "$CPU/topology/core_id" ]; then
+        CPU_TOPOLOGY_AVAILABLE=true
+        break
+    fi
+done
+if [ "$CPU_TOPOLOGY_AVAILABLE" = false ]; then
+    echo "WARNING: CPU topology information is missing from sysfs (kernel: $(uname -r))."
+    echo "Kubernetes may fail to initialize its CPU manager. Consider using a different Linux kernel."
+    if [ "$ASSUME_YES" = false ]; then
+        if ! read -r -p "Continue with installation? [y/N]: " RESPONSE || [[ ! "$RESPONSE" =~ ^[Yy]([Ee][Ss])?$ ]]; then
+            exit 1
+        fi
+    fi
+fi
+
 # Modifies the needrestart configuration to suppress interactive prompts
 if [ -d /etc/needrestart ]; then
     sudo install -d -m 0755 /etc/needrestart/conf.d
@@ -54,7 +80,7 @@ fi
 
 # Run a sudo command every minute to ensure script execution without user interaction
 ./install_scripts/start_sudo_refresh.sh
-trap './install_scripts/stop_sudo_refresh.sh 2>/dev/null || true' EXIT
+trap '"$SCRIPT_DIR/install_scripts/stop_sudo_refresh.sh" 2>/dev/null || true' EXIT
 
 # Get the start timestamp in seconds
 INSTALL_START_TIME=$(date +%s)
@@ -115,6 +141,11 @@ if [ ! -d dep ]; then
     cd ..
 fi
 
+cd "$SCRIPT_DIR/dep"
+git submodule update --init --depth 1 -- smo-install/onap_oom
+cd "$SCRIPT_DIR"
+./install_scripts/apply_patches.sh
+
 # Force Policy Management Service to load latest configuration on startup
 if [ -f dep/smo-install/oran_oom/policymanagementservice/templates/statefulset.yaml ]; then
     # This removes the "if [ ! -f $FILE ]" check so the config is always copied
@@ -147,19 +178,6 @@ if [ ! -d smo-install/multicloud-k8s ] || [ -z "$(ls -A smo-install/multicloud-k
     echo "Cloning dep/smo-install/multicloud-k8s..."
     ./../install_scripts/git_clone.sh https://github.com/onap/multicloud-k8s.git smo-install/multicloud-k8s
 fi
-if [ ! -d smo-install/onap_oom ] || [ -z "$(ls -A smo-install/onap_oom)" ]; then
-    [ -d smo-install/onap_oom ] && rm -rf smo-install/onap_oom # Remove the directory if it is empty
-    echo
-    echo "Cloning dep/smo-install/onap_oom..."
-    ./../install_scripts/git_clone.sh https://gerrit.onap.org/r/oom.git smo-install/onap_oom --https
-fi
-
-echo
-echo "Installing k9s..."
-if ! sudo ./install_scripts/install_k9s.sh; then
-    echo "Could not install k9s at the moment, skipping."
-fi
-
 echo
 echo "Installing Docker, Kubernetes, and Helm..."
 # Determine if Kubernetes should be reset
@@ -194,11 +212,18 @@ else
         sudo rm -rf ric-dep
         ./../install_scripts/git_clone.sh https://gerrit.o-ran-sc.org/r/ric-plt/ric-dep.git ric-dep --https
     fi
-    # Patch the install script and save a backup of the original
-    if [ ! -f "ric-dep/bin/install_k8s_and_helm.previous.sh" ]; then
-        cp ric-dep/bin/install_k8s_and_helm.sh ric-dep/bin/install_k8s_and_helm.previous.sh
+    cd ric-dep
+    git show "HEAD:bin/install_k8s_and_helm.sh" >"$SCRIPT_DIR/install_patch_files/dep/ric-dep/bin/install_k8s_and_helm.sh.previous"
+    if [ -e bin/install_k8s_and_helm.sh ] && [ ! -w bin/install_k8s_and_helm.sh ]; then
+        sudo chown "${SUDO_USER:-$USER}" bin/install_k8s_and_helm.sh
     fi
-    cp "$SCRIPT_DIR/install_patch_files/dep/ric-dep/bin/install_k8s_and_helm.sh" ric-dep/bin/install_k8s_and_helm.sh
+    cp "$SCRIPT_DIR/install_patch_files/dep/ric-dep/bin/install_k8s_and_helm.sh" bin/install_k8s_and_helm.sh
+    cp "$SCRIPT_DIR/install_patch_files/dep/ric-dep/bin/install_k8s_and_helm.sh.previous" bin/install_k8s_and_helm.sh.previous
+
+    if ! git apply --reverse --check --ignore-whitespace "$SCRIPT_DIR/../Near-Real-Time-RIC/install_patch_files/ric-dep/bin/install_common_templates_to_helm.sh.patch" 2>/dev/null; then
+        git apply --verbose --ignore-whitespace "$SCRIPT_DIR/../Near-Real-Time-RIC/install_patch_files/ric-dep/bin/install_common_templates_to_helm.sh.patch"
+    fi
+    git show HEAD:bin/install_common_templates_to_helm.sh >"$SCRIPT_DIR/install_patch_files/dep/ric-dep/bin/install_common_templates_to_helm.sh.previous"
 
     cd "$SCRIPT_DIR/dep/ric-dep/bin/"
 
@@ -214,19 +239,23 @@ else
     fi
 
     if ! ./install_k8s_and_helm.sh; then
-        echo "An error occured when running $(pwd)/install_k8s_and_helm.sh."
+        echo "An error occurred when running $(pwd)/install_k8s_and_helm.sh."
         exit 1
     fi
     sudo systemctl start kubelet
+fi
 
+echo
+echo "Installing k9s..."
+if ! sudo "$SCRIPT_DIR/install_scripts/install_k9s.sh"; then
+    echo "Could not install k9s at the moment, skipping."
+fi
+
+if [ "$SHOULD_RESET_KUBE" = true ]; then
     echo
     echo
     echo "Installing Helm Chart and Museum..."
     cd "$SCRIPT_DIR/dep/ric-dep/bin/"
-    if sudo helm plugin list | grep -q servecm; then
-        echo "servecm plugin already installed, removing..."
-        sudo helm plugin remove servecm
-    fi
     sudo ./install_common_templates_to_helm.sh
 fi
 sudo systemctl start kubelet
@@ -290,12 +319,33 @@ fi
 # Enable Istio sidecar injection on the namespace
 kubectl label namespace nonrtric istio-injection=enabled --overwrite
 
+# Kong's HTTP admin port bypasses the inbound Istio proxy.
+kubectl apply -f - <<'EOF'
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: servicemanager-kong-admin
+  namespace: nonrtric
+spec:
+  host: oran-nonrtric-kong-admin.nonrtric.svc.cluster.local
+  workloadSelector:
+    matchLabels:
+      app.kubernetes.io/instance: oran-nonrtric
+      app.kubernetes.io/name: servicemanager
+  trafficPolicy:
+    portLevelSettings:
+    - port:
+        number: 8001
+      tls:
+        mode: DISABLE
+EOF
+
 cd "$SCRIPT_DIR"
 
-if ! command -v docker &>/dev/null; then
-    echo "Docker command not found, installing Docker..."
-    sudo ./install_scripts/install_docker.sh
-fi
+sudo ./install_scripts/install_docker.sh
+
+# Stop the refresher before exec replaces this shell
+"$SCRIPT_DIR/install_scripts/stop_sudo_refresh.sh" >/dev/null
 
 # Check if docker is accessible from the current user, and if not, repair its permissions
 if [ -z "$FIXED_DOCKER_PERMS" ]; then
@@ -321,8 +371,16 @@ if [ -z "$FIXED_DOCKER_PERMS" ]; then
     fi
 fi
 
+# Run a sudo command every minute to ensure script execution without user interaction
+"$SCRIPT_DIR/install_scripts/start_sudo_refresh.sh"
+
 # Ensure docker is configured properly
 sudo ./install_scripts/enable_docker_build_kit.sh
+case "$(uname -m)" in
+aarch64 | arm64)
+    "$SCRIPT_DIR/../Near-Real-Time-RIC/install_scripts/ensure_amd64_emulation.sh"
+    ;;
+esac
 if ! command -v docker-compose &>/dev/null; then
     ./install_scripts/install_docker_compose.sh
 fi
@@ -348,41 +406,45 @@ if ! command -v keytool &>/dev/null; then
 fi
 
 echo
-echo "Installing Non-Real-Time RAN Intelligent Controller (O-RAN SC)..."
-# Determine if RAN Intelligent Controller pods should be reset by checking if any of the nonrtric pods are not running
-echo "Checking if any of the nonrtric pods are not running..."
-SHOULD_RESET_NONRTRIC=false
-if [ "$SHOULD_RESET_NONRTRIC" = false ]; then
-    POD_NAMES=("a1-sim-osc" "a1-sim-std" "a1-sim-std2" "a1controller" "capifcore" "db" "dmaapadapterservice" "dmaapmediatorservice" "helmmanager" "orufhrecovery" "policymanagementservice" "ransliceassurance" "rappcatalogueenhancedservice" "rappcatalogueservice" "rappmanager")
-    ALL_PODS=$(kubectl get pods -n nonrtric --no-headers 2>/dev/null) || true
+echo "Checking Non-RT RIC and SMO components..."
 
-    for POD_NAME in "${POD_NAMES[@]}"; do
-        # Check for at least one pod with the part of the name matching and in 'RUNNING' or 'COMPLETED' status
-        if ! echo "$ALL_PODS" | grep -e "^$POD_NAME" | awk '{print $3}' | grep -q -e "Running" -e "Completed"; then
+nonrtric_releases_deployed() {
+    local RELEASES
+    RELEASES=$(helm list -A --deployed -o json) || return 1
+    jq -e '
+        any(.[]; .namespace == "nonrtric" and .name == "oran-nonrtric") and
+        any(.[]; .namespace == "smo" and .name == "oran-smo")
+    ' >/dev/null <<<"$RELEASES"
+}
+
+SHOULD_RESET_NONRTRIC=false
+if ! nonrtric_releases_deployed; then
+    SHOULD_RESET_NONRTRIC=true
+else
+    for NAMESPACE in nonrtric smo; do
+        if ! COMPONENTS=$(kubectl get deployments,statefulsets -n "$NAMESPACE" -o json) || ! jq -e '
+            .items | length > 0 and all(.[];
+                (.status.observedGeneration // 0) >= .metadata.generation and
+                (.status.updatedReplicas // 0) == (.spec.replicas // 1) and
+                (.status.readyReplicas // 0) == (.spec.replicas // 1))
+        ' >/dev/null <<<"$COMPONENTS"; then
             SHOULD_RESET_NONRTRIC=true
-            echo "    $POD_NAME is not running."
-        else
-            echo "    $POD_NAME is running."
+            break
         fi
     done
 fi
 
 if [ "$SHOULD_RESET_NONRTRIC" = false ]; then
-    echo "All nonrtric pods are already running, skipping."
+    echo "Non-RT RIC and SMO Deployments and StatefulSets are ready."
     echo
 else
-    echo "At least one nonrtric pod is not running, resetting Non-RT RIC pods..."
+    echo "Installing Non-RT RIC and SMO components..."
     cd "$SCRIPT_DIR"
 
     echo "Revising the YAML file for the Non-RT RIC pods..."
     RIC_YAML_FILE_PATH="dep/smo-install/helm-override/default/oran-override.yaml"
-    RIC_YAML_FILE_PATH_UPDATED="dep/smo-install/helm-override/default/oran-override.yaml"
     sudo chown "${SUDO_USER:-$USER}" "$RIC_YAML_FILE_PATH"
-    if [ "$RIC_YAML_FILE_PATH" != "$RIC_YAML_FILE_PATH_UPDATED" ]; then
-        sudo cp "$RIC_YAML_FILE_PATH" "$RIC_YAML_FILE_PATH_UPDATED"
-        sudo chown "${SUDO_USER:-$USER}" "$RIC_YAML_FILE_PATH_UPDATED"
-    fi
-    sudo "$SCRIPT_DIR/install_scripts/./revise_example_recipe_yaml.sh" "$RIC_YAML_FILE_PATH_UPDATED"
+    sudo "$SCRIPT_DIR/install_scripts/revise_example_recipe_yaml.sh" "$RIC_YAML_FILE_PATH"
 
     # Strimzi needs environment variable STRIMZI_KUBERNETES_VERSION to be set
     KUBE_VERSION_MAJOR="$(kubectl version -o json | jq -r '.serverVersion.major')"
@@ -402,7 +464,11 @@ else
     ./dep/smo-install/scripts/layer-1/1-build-all-charts.sh
     ./dep/smo-install/scripts/layer-2/2-install-oran.sh default dev
 
-    echo "Successfully deployed Non-RT RIC pods."
+    if ! nonrtric_releases_deployed; then
+        echo "ERROR: The Non-RT RIC and SMO Helm releases did not deploy successfully." >&2
+        exit 1
+    fi
+    echo "Non-RT RIC and SMO Helm releases are deployed."
 fi
 
 cd "$SCRIPT_DIR"

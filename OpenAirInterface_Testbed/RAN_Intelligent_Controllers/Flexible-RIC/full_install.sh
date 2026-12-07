@@ -37,10 +37,9 @@ FLEXRIC_LIBRARY_DIR="flexric/build/flexric_libraries/lib/flexric/"
 APPLY_PATCHES=true
 CLEAN_INSTALL=false
 DEBUG_SYMBOLS=false
-E2AP_VERSION="E2AP_V3"        # E2AP_V1, E2AP_V2, E2AP_V3
-KPM_VERSION="KPM_V3_00"       # KPM_V2_03, KPM_V3_00
-E2_TERM_PORT=36421            # Ensure this matches the gNodeB's full_install.sh E2_TERM_PORT. Default is 36421, which will result in no modification
-E2_TERM_PORT_SUBSTITUTE=36423 # If E2_TERM_PORT is used already, substitute it before replacing with E2_TERM_PORT
+E2AP_VERSION="E2AP_V3"  # E2AP_V1, E2AP_V2, E2AP_V3
+KPM_VERSION="KPM_V3_00" # KPM_V2_03, KPM_V3_00
+E2_TERM_PORT=36421      # Ensure this matches the gNodeB's full_install.sh E2_TERM_PORT. Default is 36421, which will result in no modification
 APTVARS="NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive"
 
 if ! command -v realpath &>/dev/null; then
@@ -70,7 +69,7 @@ INSTALL_START_TIME=$(date +%s)
 
 echo "Installing dependencies..."
 sudo env $APTVARS apt-get install -y build-essential automake autoconf libtool bison flex
-sudo env $APTVARS apt-get install -y libsctp-dev python3 cmake-curses-gui libpcre2-dev python3-dev
+sudo env $APTVARS apt-get install -y libsctp-dev python3 cmake-curses-gui libpcre2-dev python3-dev nlohmann-json3-dev
 
 # Check if GCC 13 or newer is installed, if not, install it and set it as the default
 MIN_GCC_VERSION="13.0.0"
@@ -139,23 +138,8 @@ if [ ! -d "flexric" ]; then
     ./install_scripts/git_clone.sh https://github.com/duranta-project/flexric.git
 fi
 
-CURRENT_E2_PORT=$(sed -nE 's/.*e2ap_server_port *= *([0-9]+);/\1/p' flexric/src/agent/e2_agent_api.c)
-if [ -z "$CURRENT_E2_PORT" ]; then
-    echo "ERROR: e2ap_server_port not found in flexric/src/agent/e2_agent_api.c"
-    exit 1
-fi
-# Check if the substitute port is already in use
-if sudo find flexric/ -type f -exec grep -l -w "$E2_TERM_PORT_SUBSTITUTE" {} + | grep -q .; then
-    echo "ERROR: The E2 Termination Port Substitute ($E2_TERM_PORT_SUBSTITUTE) is already in use in the following files. Please choose a different substitute port."
-    sudo find flexric/ -type f -exec grep -l -w "$E2_TERM_PORT_SUBSTITUTE" {} +
-    exit 1
-fi
-# Configure the E2 termination port
-if [ "$E2_TERM_PORT" != "$CURRENT_E2_PORT" ]; then
-    sudo find flexric/ -type f -exec sed -i "s/$CURRENT_E2_PORT/$E2_TERM_PORT_SUBSTITUTE/g" {} + # Change current port to substitute
-    sudo find flexric/ -type f -exec sed -i "s/$E2_TERM_PORT_SUBSTITUTE/$E2_TERM_PORT/g" {} +    # Change substitute to specified port
-    echo "Configured E2 termination from port $CURRENT_E2_PORT to port $E2_TERM_PORT"
-fi
+sed -i -E "s/^(#define E2AP_DEFAULT_PORT) [0-9]+$/\\1 $E2_TERM_PORT/" "flexric/src/util/conf_file.h"
+sed -i -E "s/^(E2AP_PORT[[:space:]]*=[[:space:]]*)[0-9]+$/\\1$E2_TERM_PORT/" flexric/flexric.conf
 
 if [ "$APPLY_PATCHES" = true ]; then
     echo "Patching FlexRIC..."

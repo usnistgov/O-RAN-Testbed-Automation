@@ -50,7 +50,7 @@ fi
 
 DU_NAMESPACE="du$DU_NUMBER"
 
-NETWORK_INTERFACE=$(ip route | grep default | awk '{print $5}')
+NETWORK_INTERFACE=$(ip -4 route show default | awk 'NR == 1 {print $5}')
 
 # Recalculate the IPs used during setup to identify resources to clean up
 DU_SUBNET_ID=$(./get_du_namespace_ip.sh subnet "$DU_NUMBER") || exit 1
@@ -59,21 +59,32 @@ DU_NS_IP=$(./get_du_namespace_ip.sh du "$DU_NUMBER") || exit 1
 DU_PREFIX_LENGTH=$(./get_du_namespace_ip.sh prefix) || exit 1
 
 echo "Removing IP routes and addresses inside the namespace..."
-sudo ip netns exec "$DU_NAMESPACE" ip route del default via "$DU_HOST_IP" dev "v-$DU_NAMESPACE" || true
-sudo ip netns exec "$DU_NAMESPACE" ip addr del "$DU_NS_IP/$DU_PREFIX_LENGTH" dev "v-$DU_NAMESPACE" || true
-sudo ip netns exec "$DU_NAMESPACE" ip link set "v-$DU_NAMESPACE" down || true
+sudo ip netns exec "$DU_NAMESPACE" ip route del default via "$DU_HOST_IP" dev "v-$DU_NAMESPACE" 2>/dev/null || true
+sudo ip netns exec "$DU_NAMESPACE" ip addr del "$DU_NS_IP/$DU_PREFIX_LENGTH" dev "v-$DU_NAMESPACE" 2>/dev/null || true
+sudo ip netns exec "$DU_NAMESPACE" ip link set "v-$DU_NAMESPACE" down 2>/dev/null || true
 sudo ip route del "$DU_SUBNET_ID/$DU_PREFIX_LENGTH" dev "v-eth-du$DU_NUMBER" 2>/dev/null || true
 
 echo "Removing iptables rules..."
-while sudo iptables -D FORWARD -o "$NETWORK_INTERFACE" -i "v-eth-du$DU_NUMBER" -j ACCEPT 2>/dev/null; do :; done
-while sudo iptables -D FORWARD -i "$NETWORK_INTERFACE" -o "v-eth-du$DU_NUMBER" -j ACCEPT 2>/dev/null; do :; done
-while sudo iptables -t nat -D POSTROUTING -s "$DU_SUBNET_ID/$DU_PREFIX_LENGTH" -o "$NETWORK_INTERFACE" -j MASQUERADE 2>/dev/null; do :; done
+# Match rules by veth and subnet so cleanup works without a current default interface
+VETH="v-eth-du$DU_NUMBER"
+SUBNET="$DU_SUBNET_ID/$DU_PREFIX_LENGTH"
+sudo iptables -S FORWARD 2>/dev/null | grep -E -- " -[io] $VETH .*-j ACCEPT$" | while read -ra RULE; do
+    RULE[0]="-D"
+    sudo iptables "${RULE[@]}" 2>/dev/null || true
+done
+sudo iptables -t nat -S POSTROUTING 2>/dev/null | grep -F -- "-s $SUBNET " | grep -E -- " -j MASQUERADE$" | while read -ra RULE; do
+    RULE[0]="-D"
+    sudo iptables -t nat "${RULE[@]}" 2>/dev/null || true
+done
+if command -v firewall-cmd &>/dev/null && sudo firewall-cmd --state &>/dev/null; then
+    sudo firewall-cmd --zone=trusted --remove-interface="v-eth-du$DU_NUMBER" &>/dev/null || true
+fi
 
 echo "Deleting the network devices..."
-sudo ip link set "v-eth-du$DU_NUMBER" down
-sudo ip link del "v-eth-du$DU_NUMBER"
+sudo ip link set "v-eth-du$DU_NUMBER" down 2>/dev/null || true
+sudo ip link del "v-eth-du$DU_NUMBER" 2>/dev/null || true
 
 echo "Deleting the network namespace..."
-sudo ip netns delete "$DU_NAMESPACE"
+sudo ip netns delete "$DU_NAMESPACE" 2>/dev/null || true
 
 echo "Successfully reverted the DU $DU_NUMBER namespace."

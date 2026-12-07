@@ -50,23 +50,48 @@ fi
 
 mkdir -p install_patch_files/ocudu/cmake/modules
 mkdir -p install_patch_files/ocudu/lib/gateways
+mkdir -p install_patch_files/ocudu/lib/e2/e2sm/e2sm_kpm
 mkdir -p install_patch_files/ocudu/lib/mac/mac_dl
+mkdir -p install_patch_files/ocudu/lib/ran/csi_report
 mkdir -p install_patch_files/ocudu/lib/rlc
+mkdir -p install_patch_files/ocudu/lib/scheduler/ue_scheduling
+mkdir -p install_patch_files/ocudu/lib/cu_cp
 
 cd ocudu
 
 git diff cmake/modules/FindYAMLCPP.cmake >../install_patch_files/ocudu/cmake/modules/FindYAMLCPP.cmake.patch
-git diff lib/gateways/sctp_network_gateway_common_impl.cpp >../install_patch_files/ocudu/lib/gateways/sctp_network_gateway_common_impl.cpp.patch
+git diff lib/gateways/sctp_network_gateway_common_impl.h >../install_patch_files/ocudu/lib/gateways/sctp_network_gateway_common_impl.h.patch
 
 git restore cmake/modules/FindYAMLCPP.cmake
 cp cmake/modules/FindYAMLCPP.cmake ../install_patch_files/ocudu/cmake/modules/FindYAMLCPP.previous.cmake
 cp cmake/modules/FindYAMLCPP.cmake cmake/modules/FindYAMLCPP.cmake.previous
 git apply --verbose --ignore-whitespace ../install_patch_files/ocudu/cmake/modules/FindYAMLCPP.cmake.patch
 
-git restore lib/gateways/sctp_network_gateway_common_impl.cpp
-cp lib/gateways/sctp_network_gateway_common_impl.cpp ../install_patch_files/ocudu/lib/gateways/sctp_network_gateway_common_impl.previous.cpp
-cp lib/gateways/sctp_network_gateway_common_impl.cpp lib/gateways/sctp_network_gateway_common_impl.cpp.previous
-git apply --verbose --ignore-whitespace ../install_patch_files/ocudu/lib/gateways/sctp_network_gateway_common_impl.cpp.patch
+git restore lib/gateways/sctp_network_gateway_common_impl.h
+cp lib/gateways/sctp_network_gateway_common_impl.h ../install_patch_files/ocudu/lib/gateways/sctp_network_gateway_common_impl.previous.h
+cp lib/gateways/sctp_network_gateway_common_impl.h lib/gateways/sctp_network_gateway_common_impl.h.previous
+git apply --verbose --ignore-whitespace ../install_patch_files/ocudu/lib/gateways/sctp_network_gateway_common_impl.h.patch
+
+git diff lib/e2/e2sm/e2sm_kpm/e2sm_kpm_report_service_impl.cpp tests/unittests/e2/e2sm_kpm_test.cpp >../install_patch_files/ocudu/lib/e2/e2sm/e2sm_kpm/multi_metric_style3.patch
+git restore lib/e2/e2sm/e2sm_kpm/e2sm_kpm_report_service_impl.cpp tests/unittests/e2/e2sm_kpm_test.cpp
+git apply --verbose --ignore-whitespace ../install_patch_files/ocudu/lib/e2/e2sm/e2sm_kpm/multi_metric_style3.patch
+
+git diff lib/ran/csi_report/csi_report_on_puxch_helpers.cpp tests/unittests/ran/csi_report/csi_report_on_pucch_helpers_test.cpp >../install_patch_files/ocudu/lib/ran/csi_report/l1_rsrp_mapping.patch
+git restore lib/ran/csi_report/csi_report_on_puxch_helpers.cpp tests/unittests/ran/csi_report/csi_report_on_pucch_helpers_test.cpp
+git apply --verbose --ignore-whitespace ../install_patch_files/ocudu/lib/ran/csi_report/l1_rsrp_mapping.patch
+
+git diff apps/units/flexible_o_du/o_du_high/du_high/du_high_config.h apps/units/flexible_o_du/o_du_high/du_high/du_high_config_cli11_schema.cpp apps/units/flexible_o_du/o_du_high/du_high/du_high_config_translators.cpp apps/units/flexible_o_du/o_du_high/du_high/du_high_config_yaml_writer.cpp include/ocudu/scheduler/config/csi_helper.h include/ocudu/scheduler/scheduler_metrics.h lib/e2/e2sm/e2sm_kpm/e2sm_kpm_du_meas_provider_impl.cpp lib/e2/e2sm/e2sm_kpm/e2sm_kpm_du_meas_provider_impl.h lib/ran/csi_report/csi_report_config_helpers.cpp lib/scheduler/config/builder/csi_meas_config.cpp lib/scheduler/config/csi_helper.cpp lib/scheduler/config/ran_cell_config_helper.cpp lib/scheduler/logging/cell_metrics_handler.cpp lib/scheduler/logging/cell_metrics_handler.h tests/unittests/e2/e2sm_kpm_meas_provider_metrics_test.cpp tests/unittests/scheduler/config/csi_helper_test.cpp >../install_patch_files/ocudu/lib/e2/e2sm/e2sm_kpm/ssb_rsrp_kpm.patch
+git restore apps/units/flexible_o_du/o_du_high/du_high/du_high_config.h apps/units/flexible_o_du/o_du_high/du_high/du_high_config_cli11_schema.cpp apps/units/flexible_o_du/o_du_high/du_high/du_high_config_translators.cpp apps/units/flexible_o_du/o_du_high/du_high/du_high_config_yaml_writer.cpp include/ocudu/scheduler/config/csi_helper.h include/ocudu/scheduler/scheduler_metrics.h lib/e2/e2sm/e2sm_kpm/e2sm_kpm_du_meas_provider_impl.cpp lib/e2/e2sm/e2sm_kpm/e2sm_kpm_du_meas_provider_impl.h lib/ran/csi_report/csi_report_config_helpers.cpp lib/scheduler/config/builder/csi_meas_config.cpp lib/scheduler/config/csi_helper.cpp lib/scheduler/config/ran_cell_config_helper.cpp lib/scheduler/logging/cell_metrics_handler.cpp lib/scheduler/logging/cell_metrics_handler.h tests/unittests/e2/e2sm_kpm_meas_provider_metrics_test.cpp tests/unittests/scheduler/config/csi_helper_test.cpp
+git apply --verbose --ignore-whitespace ../install_patch_files/ocudu/lib/e2/e2sm/e2sm_kpm/ssb_rsrp_kpm.patch
+
+git diff lib/scheduler/ue_scheduling/ue_fallback_scheduler.cpp >../install_patch_files/ocudu/lib/scheduler/ue_scheduling/ue_fallback_scheduler.cpp.patch
+git restore lib/scheduler/ue_scheduling/ue_fallback_scheduler.cpp
+git apply --verbose --ignore-whitespace ../install_patch_files/ocudu/lib/scheduler/ue_scheduling/ue_fallback_scheduler.cpp.patch
+
+git diff lib/cu_cp/routines/mobility/intra_cu_handover_routine.cpp >../install_patch_files/ocudu/lib/cu_cp/intra_cu_handover_ambr.patch
+sed -i 's/[[:space:]]\+$//' ../install_patch_files/ocudu/lib/cu_cp/intra_cu_handover_ambr.patch
+git restore lib/cu_cp/routines/mobility/intra_cu_handover_routine.cpp
+git apply --verbose --ignore-whitespace ../install_patch_files/ocudu/lib/cu_cp/intra_cu_handover_ambr.patch
 
 if [ "$(nproc)" -le 4 ] || [ "$OVERRIDE_PCELL_EXECUTOR_PATCHES" = "true" ]; then
     git diff lib/mac/mac_dl/mac_cell_processor.cpp >../install_patch_files/ocudu/lib/mac/mac_dl/mac_cell_processor.cpp.patch
@@ -74,17 +99,17 @@ if [ "$(nproc)" -le 4 ] || [ "$OVERRIDE_PCELL_EXECUTOR_PATCHES" = "true" ]; then
     git diff lib/rlc/rlc_tx_am_entity.cpp >../install_patch_files/ocudu/lib/rlc/rlc_tx_am_entity.cpp.patch
 
     git restore lib/mac/mac_dl/mac_cell_processor.cpp
-    cp lib/mac/mac_dl/mac_cell_processor.cpp ../install_patch_files/ocudu/lib/mac/mac_dl/mac_cell_processor.cpp.previous
+    cp lib/mac/mac_dl/mac_cell_processor.cpp ../install_patch_files/ocudu/lib/mac/mac_dl/mac_cell_processor.previous.cpp
     cp lib/mac/mac_dl/mac_cell_processor.cpp lib/mac/mac_dl/mac_cell_processor.cpp.previous
     git apply --verbose --ignore-whitespace ../install_patch_files/ocudu/lib/mac/mac_dl/mac_cell_processor.cpp.patch
 
     git restore lib/rlc/rlc_tx_tm_entity.cpp
-    cp lib/rlc/rlc_tx_tm_entity.cpp ../install_patch_files/ocudu/lib/rlc/rlc_tx_tm_entity.cpp.previous
+    cp lib/rlc/rlc_tx_tm_entity.cpp ../install_patch_files/ocudu/lib/rlc/rlc_tx_tm_entity.previous.cpp
     cp lib/rlc/rlc_tx_tm_entity.cpp lib/rlc/rlc_tx_tm_entity.cpp.previous
     git apply --verbose --ignore-whitespace ../install_patch_files/ocudu/lib/rlc/rlc_tx_tm_entity.cpp.patch
 
     git restore lib/rlc/rlc_tx_am_entity.cpp
-    cp lib/rlc/rlc_tx_am_entity.cpp ../install_patch_files/ocudu/lib/rlc/rlc_tx_am_entity.cpp.previous
+    cp lib/rlc/rlc_tx_am_entity.cpp ../install_patch_files/ocudu/lib/rlc/rlc_tx_am_entity.previous.cpp
     cp lib/rlc/rlc_tx_am_entity.cpp lib/rlc/rlc_tx_am_entity.cpp.previous
     git apply --verbose --ignore-whitespace ../install_patch_files/ocudu/lib/rlc/rlc_tx_am_entity.cpp.patch
 fi

@@ -34,7 +34,8 @@ if ! command -v realpath &>/dev/null; then
     sudo env $APTVARS apt-get install -y coreutils
 fi
 
-SCRIPT_DIR=$(dirname "$(realpath "$0")")
+# Script directory from the called path, including symlinks
+SCRIPT_DIR="$(cd "$(dirname "$0")" >/dev/null 2>&1 && pwd)"
 cd "$SCRIPT_DIR"
 
 # Default values
@@ -43,10 +44,6 @@ RFSIM_SERVER=0
 USE_IMSCOPE=false
 ZMQ_THREAD_POOL="-1,-1"
 USE_ZMQ_CHANNEL_EMULATOR=false
-SHOW_ZMQ_CHANNEL_EMULATOR_GUI=true
-if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
-    SHOW_ZMQ_CHANNEL_EMULATOR_GUI=false
-fi
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
@@ -59,8 +56,12 @@ while [[ $# -gt 0 ]]; do
         RFSIM_SERVER=1
         shift
         ;;
+    --imscope)
+        USE_IMSCOPE=true
+        shift
+        ;;
     *)
-        echo "Unknown argument: $1"
+        echo "ERROR: Unknown argument: $1"
         exit 1
         ;;
     esac
@@ -70,11 +71,6 @@ if ! [[ "$UE_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
     echo "ERROR: UE number must be a positive integer."
     exit 1
 fi
-if [ "$SHOW_ZMQ_CHANNEL_EMULATOR_GUI" != "true" ] && [ "$SHOW_ZMQ_CHANNEL_EMULATOR_GUI" != "false" ]; then
-    echo "ERROR: SHOW_ZMQ_CHANNEL_EMULATOR_GUI must be true or false."
-    exit 1
-fi
-
 if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
     # Optionally, validate the ZeroMQ channel emulator before starting the UE
     # "$SCRIPT_DIR/install_scripts/validate_zmq_channel_emulator_config.sh" --channel-emulator-only --ues "$UE_NUMBER"
@@ -87,7 +83,7 @@ if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
         echo "ERROR: ZeroMQ device library not found. Rerun full_install.sh after setting RADIO_TYPE=\"ZMQ\"."
         exit 1
     fi
-    "$SCRIPT_DIR/install_scripts/run_zmq_channel_emulator.sh" --show-ui "$SHOW_ZMQ_CHANNEL_EMULATOR_GUI"
+    "$SCRIPT_DIR/install_scripts/run_zmq_channel_emulator.sh" # --gui
 fi
 
 # Function to handle graceful shutdown
@@ -207,5 +203,12 @@ else
     # SSB_START_SUBCARRIER=0
 
     # sudo ip netns exec ue$UE_NUMBER ./nr-uesoftmodem -O "../../../../configs/ue$UE_NUMBER.conf" $RADIO_ARGS -r $BANDWIDTH_RBS --numerology $NUMEROLOGY --band $BAND -C $DL_CARRIER_FREQUENCY_HZ --CO $UL_CARRIER_OFFSET_HZ --ssb $SSB_START_SUBCARRIER
-    sudo script -q -f -c "ip netns exec ue$UE_NUMBER ./nr-uesoftmodem -O \"../../../../configs/ue$UE_NUMBER.conf\" $RADIO_ARGS -r $BANDWIDTH_RBS --numerology $NUMEROLOGY --band $BAND -C $DL_CARRIER_FREQUENCY_HZ --CO $UL_CARRIER_OFFSET_HZ --ssb $SSB_START_SUBCARRIER $ADDITIONAL_FLAGS" "$SCRIPT_DIR/logs/ue${UE_NUMBER}_stdout.txt"
+    SUDO_ENV_FLAGS=()
+    if [ "$USE_IMSCOPE" = "true" ]; then
+        if [ -n "${DISPLAY:-}" ] && [ -z "${XAUTHORITY:-}" ] && [ -f "$HOME/.Xauthority" ]; then
+            export XAUTHORITY="$HOME/.Xauthority"
+        fi
+        SUDO_ENV_FLAGS=(--preserve-env=DISPLAY,XAUTHORITY,WAYLAND_DISPLAY,XDG_RUNTIME_DIR)
+    fi
+    sudo "${SUDO_ENV_FLAGS[@]}" script -q -f -c "ip netns exec ue$UE_NUMBER ./nr-uesoftmodem -O \"../../../../configs/ue$UE_NUMBER.conf\" $RADIO_ARGS -r $BANDWIDTH_RBS --numerology $NUMEROLOGY --band $BAND -C $DL_CARRIER_FREQUENCY_HZ --CO $UL_CARRIER_OFFSET_HZ --ssb $SSB_START_SUBCARRIER $ADDITIONAL_FLAGS" "$SCRIPT_DIR/logs/ue${UE_NUMBER}_stdout.txt"
 fi

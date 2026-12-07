@@ -1,0 +1,140 @@
+diff --git a/openair2/LAYER2/NR_MAC_UE/tests/test_nr_ue_ra_procedures.cpp b/openair2/LAYER2/NR_MAC_UE/tests/test_nr_ue_ra_procedures.cpp
+index d8e31e803b..230d91bb47 100644
+--- a/openair2/LAYER2/NR_MAC_UE/tests/test_nr_ue_ra_procedures.cpp
++++ b/openair2/LAYER2/NR_MAC_UE/tests/test_nr_ue_ra_procedures.cpp
+@@ -136,7 +136,8 @@ void nr_mac_rrc_meas_ind_ue(module_id_t module_id,
+                             uint16_t Nid_cell,
+                             bool csi_meas,
+                             bool is_neighboring_cell,
+-                            int rsrp_dBm)
++                            int rsrp_dBm,
++                            int sinr_index)
+ {
+   UNUSED(module_id);
+   UNUSED(gNB_index);
+@@ -144,6 +145,7 @@ void nr_mac_rrc_meas_ind_ue(module_id_t module_id,
+   UNUSED(csi_meas);
+   UNUSED(is_neighboring_cell);
+   UNUSED(rsrp_dBm);
++  UNUSED(sinr_index);
+ }
+ }
+ #include <cstdio>
+@@ -267,6 +269,117 @@ TEST(test_ra_resource_selection, four_step_cfra_second_ssb)
+   EXPECT_EQ(ra->sched_ro_info.association_period_idx, 0);
+ }
+ 
++TEST(test_pucch_multiplex, common_harq_drops_overlapping_csi)
++{
++  NR_UE_MAC_INST_t mac = {};
++  NR_PUCCH_format2_t format = {};
++  format.startingSymbolIndex = 12;
++  format.nrofSymbols = 2;
++  NR_PUCCH_Resource_t csi = {};
++  csi.format.present = NR_PUCCH_Resource__format_PR_format2;
++  csi.format.choice.format2 = &format;
++
++  for (int common_index = 0; common_index < 16; common_index++) {
++    for (int common_position = 0; common_position < 2; common_position++) {
++      PUCCH_sched_t pucch[2] = {};
++      pucch[common_position].initial_pucch_id = 5;
++      pucch[common_position].pucch_ResourceCommon = common_index;
++      pucch[common_position].n_harq = 1;
++      pucch[common_position].ack_payload = 1;
++      pucch[1 - common_position].pucch_resource = &csi;
++      pucch[1 - common_position].csi_payload.p1_bits = 8;
++
++      multiplex_pucch_resource(&mac, pucch, 2);
++
++      EXPECT_EQ(pucch[0].pucch_resource, nullptr);
++      EXPECT_EQ(pucch[0].initial_pucch_id, 5);
++      EXPECT_EQ(pucch[0].pucch_ResourceCommon, common_index);
++      EXPECT_EQ(pucch[0].n_harq, 1);
++      EXPECT_EQ(pucch[0].ack_payload, 1);
++      EXPECT_EQ(pucch[0].csi_payload.p1_bits, 0);
++      EXPECT_EQ(pucch[1].n_harq + pucch[1].csi_payload.p1_bits, 0);
++    }
++  }
++}
++
++TEST(test_pucch_multiplex, common_harq_keeps_disjoint_resources)
++{
++  NR_UE_MAC_INST_t mac = {};
++  NR_UE_UL_BWP_t bwp = {};
++  mac.current_UL_BWP = &bwp;
++  NR_PUCCH_format0_t sr_format = {};
++  sr_format.startingSymbolIndex = 0;
++  sr_format.nrofSymbols = 2;
++  NR_PUCCH_Resource_t sr = {};
++  sr.format.present = NR_PUCCH_Resource__format_PR_format0;
++  sr.format.choice.format0 = &sr_format;
++  NR_PUCCH_format2_t csi_format = {};
++  csi_format.startingSymbolIndex = 4;
++  csi_format.nrofSymbols = 2;
++  NR_PUCCH_Resource_t csi = {};
++  csi.format.present = NR_PUCCH_Resource__format_PR_format2;
++  csi.format.choice.format2 = &csi_format;
++
++  for (int common_position = 0; common_position < 3; common_position++) {
++    PUCCH_sched_t pucch[3] = {};
++    pucch[common_position].initial_pucch_id = 5;
++    pucch[common_position].pucch_ResourceCommon = 0;
++    pucch[common_position].n_harq = 1;
++    pucch[(common_position + 1) % 3].pucch_resource = &sr;
++    pucch[(common_position + 1) % 3].n_sr = 1;
++    pucch[(common_position + 1) % 3].sr_payload = 1;
++    pucch[(common_position + 2) % 3].pucch_resource = &csi;
++    pucch[(common_position + 2) % 3].csi_payload.p1_bits = 8;
++
++    multiplex_pucch_resource(&mac, pucch, 3);
++
++    EXPECT_EQ(pucch[0].pucch_resource, &sr);
++    EXPECT_EQ(pucch[0].n_sr, 1);
++    EXPECT_EQ(pucch[1].pucch_resource, &csi);
++    EXPECT_EQ(pucch[1].csi_payload.p1_bits, 8);
++    EXPECT_EQ(pucch[2].pucch_resource, nullptr);
++    EXPECT_EQ(pucch[2].initial_pucch_id, 5);
++    EXPECT_EQ(pucch[2].n_harq, 1);
++
++    csi_format.startingSymbolIndex = 0;
++    multiplex_pucch_resource(&mac, pucch, 3);
++
++    EXPECT_EQ(pucch[0].pucch_resource, &csi);
++    EXPECT_EQ(pucch[0].n_sr, 1);
++    EXPECT_EQ(pucch[0].csi_payload.p1_bits, 8);
++    EXPECT_EQ(pucch[1].n_sr + pucch[1].csi_payload.p1_bits, 0);
++    EXPECT_EQ(pucch[2].pucch_resource, nullptr);
++    EXPECT_EQ(pucch[2].n_harq, 1);
++    csi_format.startingSymbolIndex = 4;
++  }
++}
++
++TEST(test_pucch_multiplex, common_harq_drops_overlapping_sr)
++{
++  NR_UE_MAC_INST_t mac = {};
++  NR_PUCCH_format0_t format = {};
++  format.startingSymbolIndex = 12;
++  format.nrofSymbols = 2;
++  NR_PUCCH_Resource_t sr = {};
++  sr.format.present = NR_PUCCH_Resource__format_PR_format0;
++  sr.format.choice.format0 = &format;
++  PUCCH_sched_t pucch[2] = {};
++  pucch[0].pucch_resource = &sr;
++  pucch[0].n_sr = 1;
++  pucch[0].sr_payload = 1;
++  pucch[1].initial_pucch_id = 5;
++  pucch[1].pucch_ResourceCommon = 0;
++  pucch[1].n_harq = 1;
++
++  multiplex_pucch_resource(&mac, pucch, 2);
++
++  EXPECT_EQ(pucch[0].pucch_resource, nullptr);
++  EXPECT_EQ(pucch[0].initial_pucch_id, 5);
++  EXPECT_EQ(pucch[0].n_harq, 1);
++  EXPECT_EQ(pucch[0].n_sr, 0);
++  EXPECT_EQ(pucch[1].n_harq + pucch[1].n_sr, 0);
++}
++
+ int main(int argc, char **argv)
+ {
+   logInit();

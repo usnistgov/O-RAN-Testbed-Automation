@@ -110,7 +110,7 @@ for APP in "${APPS[@]}"; do
     fi
 done
 
-sleep 2
+sleep 1
 
 # Iterate through each application and stop if running
 for APP in "${APPS[@]}"; do

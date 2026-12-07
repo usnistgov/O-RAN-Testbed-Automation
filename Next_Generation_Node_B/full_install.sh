@@ -34,7 +34,6 @@ set -e
 APPLY_PATCHES=true
 CLEAN_INSTALL=false
 DEBUG_SYMBOLS=false
-RUN_TESTS=false
 TUNE_PERFORMANCE=false
 
 APTVARS="NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive"
@@ -140,9 +139,6 @@ export CFLAGS="-Wno-error=incompatible-pointer-types"
 export CXXFLAGS="-Wno-error=incompatible-pointer-types"
 
 sudo env $APTVARS apt-get install -y cmake make gcc g++ pkg-config libmbedtls-dev libsctp-dev libyaml-cpp-dev libtool
-if [[ "$RUN_TESTS" == "true" ]]; then
-    sudo env $APTVARS apt-get install -y libgtest-dev
-fi
 sudo apt-get install -y libfftw3-dev
 
 sudo env $APTVARS apt-get install -y ccache
@@ -214,22 +210,22 @@ echo "Compiling and Installing OCUDU..."
 cd ocudu
 mkdir -p build
 cd build
-CMAKE_FLAGS="-DENABLE_WERROR=OFF"
+CMAKE_FLAGS="-DENABLE_WERROR=OFF -DBUILD_TESTING=OFF"
+
+if [[ "$(uname -m)" == "aarch64" ]]; then # NVIDIA DGX Spark support
+    CRYPTO_TEST='#include <arm_neon.h>
+int main() { vmull_p64((poly64_t)0, (poly64_t)0); return 0; }'
+    if ! printf '%s\n' "$CRYPTO_TEST" | g++ -x c++ - -c -march=native+crypto -o /dev/null &>/dev/null && printf '%s\n' "$CRYPTO_TEST" | g++ -x c++ - -c -march=armv9.2-a+crypto -o /dev/null &>/dev/null; then
+        CMAKE_FLAGS="$CMAKE_FLAGS -DMARCH=armv9.2-a"
+    fi
+fi
+
 if [[ "$DEBUG_SYMBOLS" == "true" ]]; then
     CMAKE_FLAGS="$CMAKE_FLAGS -DCMAKE_BUILD_TYPE=Debug"
 fi
 
-if [[ "$RUN_TESTS" == "true" ]]; then
-    CMAKE_FLAGS="$CMAKE_FLAGS -DBUILD_TESTING=ON"
-else
-    CMAKE_FLAGS="$CMAKE_FLAGS -DBUILD_TESTING=OFF"
-fi
-
 cmake ../ $CMAKE_FLAGS
 make -j$(nproc)
-if [[ "$RUN_TESTS" == "true" ]]; then
-    ctest -j$(nproc)
-fi
 sudo make install
 
 cd "$SCRIPT_DIR"

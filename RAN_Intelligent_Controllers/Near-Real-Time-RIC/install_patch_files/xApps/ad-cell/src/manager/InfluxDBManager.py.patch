@@ -1,5 +1,5 @@
 diff --git a/src/manager/InfluxDBManager.py b/src/manager/InfluxDBManager.py
-index 4db178f..21d84b4 100644
+index 4db178f..7d9d3e4 100644
 --- a/src/manager/InfluxDBManager.py
 +++ b/src/manager/InfluxDBManager.py
 @@ -7,45 +7,68 @@ from .DetectionExecutor import DetectionExecutor
@@ -94,7 +94,7 @@ index 4db178f..21d84b4 100644
              return df
          except Exception as e:
              log.error(f"An error occurred while querying InfluxDB: {e}")
-@@ -53,12 +76,110 @@ class InfluxDBManager:
+@@ -53,6 +76,104 @@ class InfluxDBManager:
          finally:
              client.close()
  
@@ -198,15 +198,7 @@ index 4db178f..21d84b4 100644
 +
      """
      Continuously queries InfluxDB for the latest data based on the configured measurement name.
--        
-+
-     This method retrieves the latest data from InfluxDB for a specified measurement, processes it,
-     and checks if there is sufficient data to perform anomaly detection. If sufficient data is found,
--    it initiates the anomaly detection process using the DetectionExecutor class. The method runs 
-+    it initiates the anomaly detection process using the DetectionExecutor class. The method runs
-     indefinitely with a sleep interval between each query defined by KPI_FETCH_INTERVAL in the configuration.
-     """
-     def query(self):
+         
 @@ -72,15 +193,15 @@ class InfluxDBManager:
                  log.info(f"Latest data from measurement: '{measurement}'")
                  Util.log_dataframe(latestDataDF)
@@ -221,8 +213,7 @@ index 4db178f..21d84b4 100644
 +                    log.info(f"Greater than 1 day suffiecient data is present to detect anamoly for cell  '{latestDataDF.iloc[0]['Short name']}'")
                      log.debug('latestDataDF.shape: [{}]'.format(latestDataDF.shape))
                      detectionExecutor = DetectionExecutor()
--                    detectionExecutor.execute(latestDataDF.drop(['Short name'], axis=1))  
-+                    detectionExecutor.execute(latestDataDF.drop(['Short name'], axis=1))
+                     detectionExecutor.execute(latestDataDF.drop(['Short name'], axis=1))  
                  else:
 -                    log.info(f"No suffiecient data to detect anamoly for cell  '{latestDataDF.loc[0, 'Short name']}'")       
 +                    log.info(f"No suffiecient data to detect anamoly for cell  '{latestDataDF.iloc[0]['Short name']}'")

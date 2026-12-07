@@ -1,0 +1,78 @@
+diff --git a/openair2/LAYER2/NR_MAC_UE/nr_ue_procedures.c b/openair2/LAYER2/NR_MAC_UE/nr_ue_procedures.c
+index 7b098bec12..7a5cd293ca 100644
+--- a/openair2/LAYER2/NR_MAC_UE/nr_ue_procedures.c
++++ b/openair2/LAYER2/NR_MAC_UE/nr_ue_procedures.c
+@@ -1725,12 +1725,15 @@ void nr_ue_process_l1_measurements(NR_UE_MAC_INST_t *mac, frame_t frame, int slo
+     mac->csirs_measurements.cqi = l1_measurements->cqi;
+     mac->csirs_measurements.ri = l1_measurements->rank_indicator;
+   }
++  const int sinr_index =
++      !csi_meas && !l1_measurements->is_neighboring_cell ? get_sinr_index(l1_measurements->sinr_dB) : -1;
+   nr_mac_rrc_meas_ind_ue(mac->ue_id,
+                          l1_measurements->gNB_index,
+                          l1_measurements->Nid_cell,
+                          csi_meas,
+                          l1_measurements->is_neighboring_cell,
+-                         l1_measurements->rsrp_dBm);
++                         l1_measurements->rsrp_dBm,
++                         sinr_index);
+ }
+ 
+ initial_pucch_resource_t get_initial_pucch_resource(const int idx)
+@@ -2383,6 +2386,34 @@ static void merge_resources(PUCCH_sched_t *res, int num_res, NR_PUCCH_Config_t *
+  * The UE multiplexes HARQ-ACK information, SR, and CSI reports (TS 38.213 9.2.5.1, 9.2.5.2) */
+ void multiplex_pucch_resource(NR_UE_MAC_INST_t *mac, PUCCH_sched_t *pucch, int num_res)
+ {
++  // Common HARQ feedback can remain pending when dedicated SR/CSI resources become active
++  for (int i = 0; i < num_res; i++) {
++    if (pucch[i].pucch_resource || pucch[i].n_harq == 0 || pucch[i].initial_pucch_id < 0)
++      continue;
++
++    PUCCH_sched_t common = pucch[i];
++    const initial_pucch_resource_t resource = get_initial_pucch_resource(common.pucch_ResourceCommon);
++    int common_start = resource.startingSymbolIndex;
++    int common_end = common_start + resource.nrofSymbols;
++    int num_dedicated = 0;
++    for (int k = 0; k < num_res; k++) {
++      if (k == i)
++        continue;
++      int start, length;
++      get_pucch_start_symbol_length(pucch[k].pucch_resource, &start, &length);
++      // Preserve common HARQ feedback and drop overlapping dedicated reports
++      if (start >= common_end || start + length <= common_start)
++        pucch[num_dedicated++] = pucch[k];
++    }
++    memset(&pucch[num_dedicated], 0, (num_res - num_dedicated) * sizeof(*pucch));
++    pucch[num_dedicated] = common;
++    // Exclude common HARQ resource from dedicated-resource multiplexing
++    num_res = num_dedicated;
++    break;
++  }
++  if (num_res < 2)
++    return;
++
+   NR_PUCCH_Config_t *pucch_Config = mac->current_UL_BWP->pucch_Config;
+   order_resources(pucch, num_res);
+   // following pseudocode in Ref. 38.213 section 9.2.5 to multiplex resources
+@@ -2839,19 +2870,8 @@ int nr_get_csi_measurements(NR_UE_MAC_INST_t *mac,
+   return num_csi;
+ }
+ 
+-// Referred - Table 10.1.16.1-1 in 38.133 V16.7.0.
+-static uint8_t get_sinr_index(float sinr)
+-{
+-  int index = sinr * 2 + 47;
+-  if (sinr >= 40)
+-    index = 127;
+-  if (sinr < -23)
+-    index = 0;
+-
+-  return index;
+-}
+-
+-// Reffered Table 10.1.16.1-2 in 38.133 V16.7.0. Differential value is reported.
++// 38.133 Table 10.1.16.1-2: Differential SS-SINR and CSI-SINR measurement
++// (for L1 reporting) report mapping.
+ static uint8_t get_sinr_diff_index(float best_sinr, float current_sinr)
+ {
+   int diff = best_sinr - current_sinr;

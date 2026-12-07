@@ -28,15 +28,20 @@
 # damage to property. The software developed by NIST employees is not subject to
 # copyright protection within the United States.
 
+# Exit immediately if a command fails
 set -e
 
 CURRENT_DIR=$(pwd)
 SCRIPT_DIR=$(dirname "$(realpath "$0")")
 PARENT_DIR=$(dirname "$SCRIPT_DIR")
+CREDENTIALS_FILE="$PARENT_DIR/netconf_credentials.json"
 
 usage() {
     echo "Usage: $0 [gnb|cu|cucp|cuup|du|ru]"
     echo "    Optionally specify the NETCONF configuration profile to load (default: gnb)"
+    echo "    Default NETCONF username: netconf"
+    echo "    Credentials generated on first use: $CREDENTIALS_FILE"
+    echo "    To use your own login, please set both NETCONF_SSH_USERNAME and NETCONF_SSH_PASSWORD."
     echo "    For more information, see https://gitlab.com/ocudu/ocudu_elements/ocudu_oran_apps/ocudu_netconf#run-netopeer2-server-as-standalone-container"
 }
 
@@ -51,6 +56,17 @@ if [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
 fi
 
 NETCONF_CONFIG_PROFILE="${1:-gnb}"
+case "$NETCONF_CONFIG_PROFILE" in
+gnb | cu | cucp | cuup | du | ru) ;;
+*)
+    usage >&2
+    exit 1
+    ;;
+esac
+if [ "${NETCONF_SSH_USERNAME:+set}" != "${NETCONF_SSH_PASSWORD:+set}" ]; then
+    echo "ERROR: Please supply both NETCONF_SSH_USERNAME and NETCONF_SSH_PASSWORD, or neither." >&2
+    exit 1
+fi
 
 cd "$SCRIPT_DIR"
 
@@ -85,43 +101,94 @@ if ! docker image inspect ocudu-netconf/ocudu-netconf:latest >/dev/null 2>&1; th
     exit 1
 fi
 
-if [ ! -d "ocudu_o1_adapter" ]; then
-    echo "Cannot find ocudu_o1_adapter directory. Please run ./install_o1_adapter.sh first."
+if [ ! -x ocudu_o1_adapter/venv/bin/python3 ]; then
+    echo "ERROR: OCUDU O1 adapter is not installed. Please run ./install_o1_adapter.sh first."
     exit 1
 fi
 
-echo "Starting OCUDU Netconf with '$NETCONF_CONFIG_PROFILE' configuration profile..."
+WS_ARGS=()
+case "$NETCONF_CONFIG_PROFILE" in
+gnb) RAN_CONFIG=configs/gnb.yaml ;;
+cu) RAN_CONFIG=configs/split_cu.yaml ;;
+du)
+    DU_CONFIGS=(configs/split_du*.yaml)
+    if [ "${#DU_CONFIGS[@]}" -gt 1 ]; then
+        echo "ERROR: More than one DU configuration found. Please run the adapter with --ws_host for the intended DU." >&2
+        exit 1
+    fi
+    RAN_CONFIG=${DU_CONFIGS[0]}
+    ;;
+*) RAN_CONFIG="" ;;
+esac
+if [ -f "$RAN_CONFIG" ]; then
+    WS_HOST=$(yq -r '.remote_control.bind_addr // "127.0.0.1"' "$RAN_CONFIG")
+    WS_PORT=$(yq -r '.remote_control.port // 8001' "$RAN_CONFIG")
+    [ "$WS_HOST" != "0.0.0.0" ] || WS_HOST=127.0.0.1
+    WS_ARGS=(--ws_host "$WS_HOST" --ws_port "$WS_PORT")
+fi
+
+if docker container inspect ocudu_netconf >/dev/null 2>&1; then
+    echo "ERROR: Container 'ocudu_netconf' already exists. Please stop it before starting the O1 adapter."
+    exit 1
+fi
+if ss -H -tln '( sport = :830 or sport = :5000 )' | grep -q .; then
+    echo "ERROR: Host port 830 or 5000 is already in use. Please stop the conflicting service first."
+    exit 1
+fi
+
+if [ -z "$NETCONF_SSH_USERNAME" ]; then
+    if [ ! -f "$CREDENTIALS_FILE" ]; then
+        (
+            set -o pipefail
+            TEMP_FILE=$(mktemp "$CREDENTIALS_FILE.XXXXXX")
+            trap 'rm -f "$TEMP_FILE"' EXIT
+            openssl rand -hex 32 | jq -Re '{username: "netconf", password: .}' >"$TEMP_FILE"
+            ln "$TEMP_FILE" "$CREDENTIALS_FILE" || [ -f "$CREDENTIALS_FILE" ]
+        )
+    fi
+    if ! NETCONF_SSH_USERNAME=$(jq -er '.username | strings | select(length > 0)' "$CREDENTIALS_FILE") ||
+        ! NETCONF_SSH_PASSWORD=$(jq -er '.password | strings | select(length > 0)' "$CREDENTIALS_FILE"); then
+        echo "ERROR: Could not read the NETCONF credentials from $CREDENTIALS_FILE." >&2
+        exit 1
+    fi
+    export NETCONF_SSH_USERNAME NETCONF_SSH_PASSWORD
+fi
 
 cd ocudu_netconf
-if docker ps -q -f name=^/ocudu_netconf$ | grep -q .; then
-    echo "ERROR: Docker container name 'ocudu_netconf' is already in use. Stop the existing container before starting the O1 adapter."
-    exit 1
+MOUNT_ARGS=()
+CONFIG_ARGS=()
+if [ -f default_config.xml ]; then
+    MOUNT_ARGS=(-v "$PWD/default_config.xml:/config/default_config.xml:ro")
+    CONFIG_ARGS=(--custom-config /config/default_config.xml)
 fi
-if docker ps -aq -f name=^/ocudu_netconf$ | grep -q .; then
-    echo "Removing stopped Docker container 'ocudu_netconf'..."
-    docker rm ocudu_netconf >/dev/null
-fi
-if ss -H -tln "sport = :830" 2>/dev/null | grep -q .; then
-    echo "ERROR: Host port 830 is already in use. Stop the conflicting service before starting the O1 adapter."
-    exit 1
-fi
+echo "Starting OCUDU Netconf with '$NETCONF_CONFIG_PROFILE' configuration profile..."
+CONTAINER_ID=$(docker run -d --name ocudu_netconf -p 830:830 -e NETCONF_SSH_USERNAME -e NETCONF_SSH_PASSWORD "${MOUNT_ARGS[@]}" ocudu-netconf/ocudu-netconf:latest --config "$NETCONF_CONFIG_PROFILE" "${CONFIG_ARGS[@]}")
+cleanup() {
+    if [ -n "${ADAPTER_PID:-}" ]; then
+        kill "$ADAPTER_PID" 2>/dev/null || true
+        wait "$ADAPTER_PID" 2>/dev/null || true
+    fi
+    docker rm -f "$CONTAINER_ID" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-# Upon exit, stop the O1 adapter
-trap 'trap - EXIT SIGINT SIGTERM; echo "Stopping O1 adapter..."; "$SCRIPT_DIR/stop_o1_adapter.sh"; exit' EXIT SIGINT SIGTERM
-
-# Code from (https://gitlab.com/ocudu/ocudu_elements/ocudu_oran_apps/ocudu_netconf#run-netopeer2-server-as-standalone-container):
-docker run -d --name ocudu_netconf -p 830:830 -v "$(pwd)/default_config.xml:/config/default_config.xml:ro" ocudu-netconf/ocudu-netconf:latest --config "$NETCONF_CONFIG_PROFILE" --custom-config /config/default_config.xml
-
-cd ..
+echo "Waiting for the NETCONF SSH server..."
+DEADLINE=$((SECONDS + 90))
+until { IFS= read -r -t 2 SSH_BANNER </dev/tcp/127.0.0.1/830 && [[ "$SSH_BANNER" == SSH-2.0-* ]]; } 2>/dev/null; do
+    if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER_ID")" != true ] || [ "$SECONDS" -ge "$DEADLINE" ]; then
+        echo "ERROR: The NETCONF SSH server did not become ready on port 830." >&2
+        exit 1
+    fi
+    sleep 1
+done
 
 echo "Starting OCUDU O1 Adapter..."
-cd ocudu_o1_adapter
-source venv/bin/activate
-nohup python3 src/o1_adapter.py >../logs/o1_adapter_stdout.txt 2>&1 &
-deactivate
-cd ..
+cd "$PARENT_DIR/ocudu_o1_adapter"
+mkdir -p ../logs
 
-echo "OCUDU O1 Adapter and Netconf started."
-
-# Tail the O1 adapter logs to prevent trap exit from triggering
-tail -f logs/o1_adapter_stdout.txt
+"$PWD/venv/bin/python3" src/o1_adapter.py --profile "$NETCONF_CONFIG_PROFILE" "${WS_ARGS[@]}" --netconf_username "$NETCONF_SSH_USERNAME" --netconf_password_file <(printf '%s' "$NETCONF_SSH_PASSWORD") > >(tee ../logs/o1_adapter_stdout.txt) 2>&1 &
+ADAPTER_PID=$!
+(EXIT_STATUS=$(docker wait "$CONTAINER_ID") && exit "$EXIT_STATUS") &
+wait -n "$ADAPTER_PID" "$!"

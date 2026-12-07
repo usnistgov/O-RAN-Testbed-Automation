@@ -20,8 +20,8 @@ This tool supports the deployment of 5G O-RAN testbeds using open-source compone
 
 ```text
 CU/DU
-├── OCUDU: 26.04
-├── Duranta (OAI) gNB: 2026.w35
+├── OCUDU: 26.10
+├── Duranta (OAI) gNB: 2026.w49
 └── O-RAN SC E2 Simulator: N-Release
 RICs
 ├── O-RAN SC Near-RT RIC: N-Release
@@ -33,21 +33,30 @@ RICs
 │       ├── Quality of Experience Predictor xApp
 │       ├── RIC Control xApp
 │       └── Traffic Steering xApp
-├── FlexRIC: v2.0.0
+├── FlexRIC: v3.0.0
 │   └── xApps
 │       ├── KPM Monitor xApp (to console, CSV, or InfluxDB)
 │       ├── MAC + RLC + PDCP + GTP Monitor xApp
 │       ├── RIC Control xApp
-│       └── RIC Control Monitor xApp
+│       ├── RIC Control Monitor xApp
+│       └── Handover Trigger xApp
 └── O-RAN SC Non-RT RIC: N-Release
-    └── Minimal prototype with no rApp support.
+    └── rApps
+        ├── Hello World rApp
+        ├── Sample ICS Producer rApp
+        ├── Sample ICS Consumer rApp
+        └── Verified Helm workload deployment
+            ├── Hello World SME Invoker rApp
+            ├── Simple ICS Producer rApp
+            ├── Simple ICS Consumer rApp
+            └── Combined rApp
 5G Core
 ├── Open5GS: v2.8.0
 ├── OPENAIR-CN-5G: v2.2.0
 └── free5GC: v4.2.1
 UEs
-├── srsRAN_4G: release_25_10
-└── Duranta (OAI) 5G UE: 2026.w35
+├── srsRAN_4G: release_26_10
+└── Duranta (OAI) 5G UE: 2026.w49
 ```
 
 The components that have been verified to support connectivity are included below.
@@ -59,6 +68,8 @@ The components that have been verified to support connectivity are included belo
     <img src="Images/Support_Light.svg" alt="Diagram of Supported Connections" width="97%">
   </picture>
 </div>
+
+For tested interoperability scenarios and configuration instructions, see the testbed interoperability tutorial [\[2\]][gh-interoperability].
 
 ### Minimum System Requirements
 
@@ -105,7 +116,11 @@ sudo apt-get install -y dkms build-essential linux-headers-generic linux-headers
 sudo mkdir /media/cdrom
 sudo mount /dev/cdrom /media/cdrom
 cd /media/cdrom
-sudo ./VBoxLinuxAdditions.run
+if [ "$(uname -m)" = "aarch64" ]; then
+    sudo ./VBoxLinuxAdditions-arm64.run
+else
+    sudo ./VBoxLinuxAdditions.run
+fi
 sudo adduser $USER vboxsf
 ```
 
@@ -126,7 +141,7 @@ Alternatively, the repository may be cloned over SSH: `git clone git@github.com:
 
 > [!IMPORTANT]
 > The deployment scenario based on Duranta with FlexRIC can be installed from the `OpenAirInterface_Testbed` directory, while the deployment scenario based on srsRAN and O-RAN SC's Near-RT RIC can be installed from the base directory.
-> - To use OCUDU with FlexRIC instead of O-RAN SC's Near-RT RIC, refer to [\[2\]][gh-ocudu-e2].
+> - To use OCUDU with FlexRIC instead of O-RAN SC's Near-RT RIC, refer to [\[3\]][gh-ocudu-e2].
 
 Begin the installation process, recommended to be run as the current user rather than as root:
 
@@ -147,7 +162,7 @@ Begin the installation process, recommended to be run as the current user rather
   <summary><b>OCUDU and O-RAN SC Near-RT RIC Output</b></summary>
   <hr>
 
-Run the testbed with `./run.sh` to start the 5G Core, gNodeB, and UEs. Set `USE_DURANTA_UE=true` in `run.sh` and `generate_configurations.sh` to use Duranta UEs instead of the default srsRAN_4G UEs. To switch from band 3 to band 78, search for `Radio configuration presets` and update each section. Use `./is_running.sh` to check the components and `./stop.sh` to stop them. The optional RIC starts automatically on boot and can be accessed with `k9s -A`.
+Run the testbed with `./run.sh` to start the 5G Core, gNodeB, and UEs. To use Duranta UEs instead of the default srsRAN_4G UEs, refer to [\[4\]][gh-ocudu-duranta]. To switch from band 3 to band 78, search for `Radio configuration presets` and update each section. Use `./is_running.sh` to check the components and `./stop.sh` to stop them. The optional RIC starts automatically on boot and can be accessed with `k9s -A`.
 
 ```console
 Attaching UE...
@@ -227,31 +242,33 @@ See <a href="OpenAirInterface_Testbed/RAN_Intelligent_Controllers/Flexible-RIC#k
 
 | Tutorial | Focus |
 |----------|-------|
-| [Deploying OCUDU gNB with Multiple Cells and UEs, Grafana Monitoring, and Traffic Simulation][gh-tutorial1] [\[3\]][gh-tutorial1] | Configure multiple cells and UEs, generate traffic, and monitor performance in Grafana |
-| [OCUDU gNB with Multiple Cells and UEs, RIC, and KPM Monitoring][gh-tutorial2] [\[4\]][gh-tutorial2] | Connect OCUDU to the O-RAN SC Near-RT RIC or FlexRIC and monitor E2SM-KPM reports |
+| [Deploying OCUDU gNB with Multiple Cells and UEs, Grafana Monitoring, and Traffic Simulation][gh-tutorial1] [\[5\]][gh-tutorial1] | Configure multiple cells and UEs, generate traffic, and monitor performance in Grafana |
+| [OCUDU gNB with Multiple Cells and UEs, RIC, and KPM Monitoring][gh-tutorial2] [\[6\]][gh-tutorial2] | Connect OCUDU to the O-RAN SC Near-RT RIC or FlexRIC and monitor E2SM-KPM reports |
+| [UE Handover with FlexRIC](Tutorials/Handover_Scenario_OCUDU.md) | Trigger inter-DU handover and confirm it in the CU and UE logs |
+| [Testbed Interoperability][gh-interoperability] | Review tested interfaces and configure hybrid CU/DU deployments |
 
 ## Software Versioning
 
-For stability of software dependencies, all `git clone` calls are routed through `commit_hashes.json` which specifies a branch and/or commit hash for each repository. This file can be updated manually, or with `./Additional_Scripts/update_commit_hashes.sh` to fetch the latest commit hashes. For information about the automation tool versions, please see the releases page [\[5\]][gh-ota].
+For stability of software dependencies, all `git clone` calls are routed through `commit_hashes.json` which specifies a branch and/or commit hash for each repository. This file can be updated manually, or with `./Additional_Scripts/update_commit_hashes.sh` to fetch the latest commit hashes. For information about the automation tool versions, please see the releases page [\[7\]][gh-ota].
 
 ## Documentation
 
 For more information about a specific component, refer to the README.md files in the respective subdirectories:
-- README.md [\[6\]][gh-readme]
-- 5G_Core_Network/README.md [\[7\]][gh-5gcore]
-- 5G_Core_Network/Additional_Cores_5GDeploy/README.md [\[8\]][gh-5gdeploy]
-- Next_Generation_Node_B/README.md [\[9\]][gh-gnodeb]
-- User_Equipment/README.md [\[10\]][gh-ue]
-- RAN_Intelligent_Controllers/Near-Real-Time-RIC/README.md [\[11\]][gh-nearrtric]
-- RAN_Intelligent_Controllers/Non-Real-Time-RIC/README.md [\[12\]][gh-nonrtric]
-- OpenAirInterface_Testbed/README.md [\[13\]][gh-oai]
-- OpenAirInterface_Testbed/Next_Generation_Node_B/README.md [\[14\]][gh-oaignb]
-- OpenAirInterface_Testbed/User_Equipment/README.md [\[15\]][gh-oaiue]
-- OpenAirInterface_Testbed/RAN_Intelligent_Controllers/Flexible-RIC/README.md [\[16\]][gh-flexric]
+- README.md [\[8\]][gh-readme]
+- 5G_Core_Network/README.md [\[9\]][gh-5gcore]
+- 5G_Core_Network/Additional_Cores_5GDeploy/README.md [\[10\]][gh-5gdeploy]
+- Next_Generation_Node_B/README.md [\[11\]][gh-gnodeb]
+- User_Equipment/README.md [\[12\]][gh-ue]
+- RAN_Intelligent_Controllers/Near-Real-Time-RIC/README.md [\[13\]][gh-nearrtric]
+- RAN_Intelligent_Controllers/Non-Real-Time-RIC/README.md [\[14\]][gh-nonrtric]
+- OpenAirInterface_Testbed/README.md [\[15\]][gh-oai]
+- OpenAirInterface_Testbed/Next_Generation_Node_B/README.md [\[16\]][gh-oaignb]
+- OpenAirInterface_Testbed/User_Equipment/README.md [\[17\]][gh-oaiue]
+- OpenAirInterface_Testbed/RAN_Intelligent_Controllers/Flexible-RIC/README.md [\[18\]][gh-flexric]
 
 ## Contact Information
 
-USNISTGOV/O-RAN-Testbed-Automation is developed and maintained by the NIST Wireless Networks Division [\[17\]][nist-wnd], as part of their Open RAN Research Program [\[18\]][nist-oran].  Contacts for this software:
+USNISTGOV/O-RAN-Testbed-Automation is developed and maintained by the NIST Wireless Networks Division [\[19\]][nist-wnd], as part of their Open RAN Research Program [\[20\]][nist-oran].  Contacts for this software:
 
 - Simeon J. Wuthier, @Simewu
 - Fernando J. Cintrón, @fjcintron
@@ -259,31 +276,33 @@ USNISTGOV/O-RAN-Testbed-Automation is developed and maintained by the NIST Wirel
 
 ## NIST Disclaimers
 
-- **NIST Software Disclaimer** [\[19\]][gh-nsd]
-- **Fair Use and Licensing Statements of NIST Data/Works** [\[20\]][gh-license]
+- **NIST Software Disclaimer** [\[21\]][gh-nsd]
+- **Fair Use and Licensing Statements of NIST Data/Works** [\[22\]][gh-license]
 
 ## References
 
 1. Liu, Peng, Lee, Kyehwan, Cintrón, Fernando J., Wuthier, Simeon, Savaliya, Bhadresh, Montgomery, Douglas, Rouil, Richard (2024). Blueprint for Deploying 5G O-RAN Testbeds: A Guide to Using Diverse O-RAN Software Stacks. National Institute of Standards and Technology. [https://doi.org/10.6028/NIST.TN.2311][nist-tn-2311].
-2. OCUDU with FlexRIC. [https://github.com/usnistgov/O-RAN-Testbed-Automation/tree/main/Next_Generation_Node_B/README.md#e2-interface][gh-ocudu-e2].
-3. Deploying OCUDU gNB with Multiple Cells and UEs, Grafana Monitoring, and Traffic Simulation. [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/Tutorials/OCUDU_gNB_N_UEs_Grafana_Traffic.md][gh-tutorial1].
-4. OCUDU gNB with Multiple Cells and UEs, RIC, and KPM Monitoring. [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/Tutorials/OCUDU_gNB_N_UEs_RIC_xApp.md][gh-tutorial2].
-5. Releases, Automation Tool for Deploying 5G O-RAN Testbeds. [https://github.com/USNISTGOV/O-RAN-Testbed-Automation/releases][gh-ota].
-6. Documentation of Base Directory. [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/README.md][gh-readme]
-7. Documentation of 5G Core Network (Open5GS). [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/5G_Core_Network/README.md][gh-5gcore].
-8. Documentation of Additional Cores for 5G Deployment. [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/5G_Core_Network/Additional_Cores_5GDeploy/README.md][gh-5gdeploy].
-9. Documentation of Next Generation Node B (OCUDU). [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/Next_Generation_Node_B/README.md][gh-gnodeb].
-10. Documentation of User Equipment (srsRAN_4G). [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/User_Equipment/README.md][gh-ue].
-11. Documentation of Near-Real Time RAN Intelligent Controller (O-RAN SC). [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/RAN_Intelligent_Controllers/Near-Real-Time-RIC/README.md][gh-nearrtric].
-12. Documentation of Non-Real Time RAN Intelligent Controller (O-RAN SC). [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/RAN_Intelligent_Controllers/Non-Real-Time-RIC/README.md][gh-nonrtric].
-13. Documentation of OpenAirInterface Testbed. [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/OpenAirInterface_Testbed/README.md][gh-oai].
-14. Documentation of Next Generation Node B (Duranta). [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/OpenAirInterface_Testbed/Next_Generation_Node_B/README.md][gh-oaignb].
-15. Documentation of User Equipment (Duranta). [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/OpenAirInterface_Testbed/User_Equipment/README.md][gh-oaiue].
-16. Documentation of Near-Real Time RAN Intelligent Controller (FlexRIC). [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/OpenAirInterface_Testbed/RAN_Intelligent_Controllers/Flexible-RIC/README.md][gh-flexric].
-17. Wireless Networks Division. National Institute of Standards and Technology. [https://www.nist.gov/ctl/Wireless-Networks-Division][nist-wnd].
-18. Open RAN Research at NIST. National Institute of Standards and Technology. [https://www.nist.gov/programs-projects/Open-RAN-Research-NIST][nist-oran].
-19. NIST Software Disclaimer. [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/NIST Software Disclaimer.md][gh-nsd].
-20. Fair Use and Licensing Statements of NIST Data/Works: [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/LICENSE][gh-license].
+2. Testbed Interoperability. [Tutorials/Interoperability_CU_DU.md][gh-interoperability].
+3. OCUDU with FlexRIC. [https://github.com/usnistgov/O-RAN-Testbed-Automation/tree/main/Next_Generation_Node_B/README.md#e2-interface][gh-ocudu-e2].
+4. Duranta UE interoperability. [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/Next_Generation_Node_B/README.md#duranta-ue-interoperability][gh-ocudu-duranta].
+5. Deploying OCUDU gNB with Multiple Cells and UEs, Grafana Monitoring, and Traffic Simulation. [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/Tutorials/OCUDU_gNB_N_UEs_Grafana_Traffic.md][gh-tutorial1].
+6. OCUDU gNB with Multiple Cells and UEs, RIC, and KPM Monitoring. [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/Tutorials/OCUDU_gNB_N_UEs_RIC_xApp.md][gh-tutorial2].
+7. Releases, Automation Tool for Deploying 5G O-RAN Testbeds. [https://github.com/USNISTGOV/O-RAN-Testbed-Automation/releases][gh-ota].
+8. Documentation of Base Directory. [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/README.md][gh-readme]
+9. Documentation of 5G Core Network (Open5GS). [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/5G_Core_Network/README.md][gh-5gcore].
+10. Documentation of Additional Cores for 5G Deployment. [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/5G_Core_Network/Additional_Cores_5GDeploy/README.md][gh-5gdeploy].
+11. Documentation of Next Generation Node B (OCUDU). [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/Next_Generation_Node_B/README.md][gh-gnodeb].
+12. Documentation of User Equipment (srsRAN_4G). [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/User_Equipment/README.md][gh-ue].
+13. Documentation of Near-Real Time RAN Intelligent Controller (O-RAN SC). [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/RAN_Intelligent_Controllers/Near-Real-Time-RIC/README.md][gh-nearrtric].
+14. Documentation of Non-Real Time RAN Intelligent Controller (O-RAN SC). [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/RAN_Intelligent_Controllers/Non-Real-Time-RIC/README.md][gh-nonrtric].
+15. Documentation of OpenAirInterface Testbed. [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/OpenAirInterface_Testbed/README.md][gh-oai].
+16. Documentation of Next Generation Node B (Duranta). [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/OpenAirInterface_Testbed/Next_Generation_Node_B/README.md][gh-oaignb].
+17. Documentation of User Equipment (Duranta). [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/OpenAirInterface_Testbed/User_Equipment/README.md][gh-oaiue].
+18. Documentation of Near-Real Time RAN Intelligent Controller (FlexRIC). [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/OpenAirInterface_Testbed/RAN_Intelligent_Controllers/Flexible-RIC/README.md][gh-flexric].
+19. Wireless Networks Division. National Institute of Standards and Technology. [https://www.nist.gov/ctl/Wireless-Networks-Division][nist-wnd].
+20. Open RAN Research at NIST. National Institute of Standards and Technology. [https://www.nist.gov/programs-projects/Open-RAN-Research-NIST][nist-oran].
+21. NIST Software Disclaimer. [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/NIST Software Disclaimer.md][gh-nsd].
+22. Fair Use and Licensing Statements of NIST Data/Works: [https://github.com/usnistgov/O-RAN-Testbed-Automation/blob/main/LICENSE][gh-license].
 
 ## <!-- HR 2 -->
 
@@ -300,7 +319,9 @@ USNISTGOV/O-RAN-Testbed-Automation is developed and maintained by the NIST Wirel
 <!-- References -->
 
 [nist-tn-2311]: https://doi.org/10.6028/NIST.TN.2311
+[gh-ocudu-duranta]: Next_Generation_Node_B/README.md#duranta-ue-interoperability
 [gh-ocudu-e2]: Next_Generation_Node_B/README.md#e2-interface
+[gh-interoperability]: Tutorials/Interoperability_CU_DU.md
 [gh-tutorial1]: Tutorials/OCUDU_gNB_N_UEs_Grafana_Traffic.md
 [gh-tutorial2]: Tutorials/OCUDU_gNB_N_UEs_RIC_xApp.md
 [gh-ota]: https://github.com/USNISTGOV/O-RAN-Testbed-Automation/releases

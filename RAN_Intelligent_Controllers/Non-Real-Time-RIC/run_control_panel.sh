@@ -47,19 +47,10 @@ CURRENT_DIR=$(pwd)
 SCRIPT_DIR=$(dirname "$(realpath "$0")")
 cd "$SCRIPT_DIR"
 
-if ! command -v docker &>/dev/null; then
-    echo "Docker not found, installing..."
-    sudo apt-get update
-    sudo env $APTVARS apt-get install -y docker.io
-    sudo systemctl start docker
-    sudo systemctl enable docker
-    sudo usermod -aG docker "$USER"
-fi
-
 # Check if docker is accessible from the current user, and if not, repair its permissions
 if [ -z "$FIXED_DOCKER_PERMS" ]; then
     if ! OUTPUT=$(docker info 2>&1); then
-        if echo "$OUTPUT" | grep -qiE 'permission denied|cannot connect to the docker daemon'; then
+        if echo "$OUTPUT" | grep -qi 'permission denied'; then
             echo "Docker permissions will repair on reboot."
             sudo groupadd -f docker
             if [ -n "$SUDO_USER" ]; then
@@ -80,8 +71,14 @@ if [ -z "$FIXED_DOCKER_PERMS" ]; then
     fi
 fi
 
+if ! docker info >/dev/null; then
+    echo "ERROR: Docker is not available. Please run $SCRIPT_DIR/install_scripts/install_docker.sh and try again." >&2
+    exit 1
+fi
+
 if ! command -v docker-compose &>/dev/null; then
-    ./install_scripts/install_docker_compose.sh
+    echo "ERROR: Docker Compose is not available. Please run ./install_scripts/install_docker_compose.sh and try again." >&2
+    exit 1
 fi
 
 if [ ! -d nonrtric-controlpanel ]; then
@@ -104,8 +101,8 @@ if [ ! -z "$SERVICE_INFO_ICS" ]; then
     PORT_ICS=$(echo "$SERVICE_INFO_ICS" | awk '{split($5, a, /[:/]/); print a[1]}')
 fi
 
+YAML_CONFIG_PATH="$SCRIPT_DIR/nonrtric-controlpanel/docker-compose/nonrtric-gateway/config/application-nonrtricgateway.yaml"
 if [ ! -z "$IP_PMS" ] && [ ! -z "$PORT_PMS" ]; then
-    YAML_CONFIG_PATH="$SCRIPT_DIR/nonrtric-controlpanel/nonrtric-gateway/config/application.yaml"
     A1_POLICY_URI_EXISTS=$(yq eval '.spring.cloud.gateway.routes[0].id' "$YAML_CONFIG_PATH")
     if [ "$A1_POLICY_URI_EXISTS" != "null" ]; then
         yq eval ".spring.cloud.gateway.routes[0].uri = \"http://$IP_PMS:$PORT_PMS\"" -i "$YAML_CONFIG_PATH"
@@ -119,7 +116,6 @@ if [ ! -z "$IP_PMS" ] && [ ! -z "$PORT_PMS" ]; then
 fi
 
 if [ ! -z "$IP_ICS" ] && [ ! -z "$PORT_ICS" ]; then
-    YAML_CONFIG_PATH="$SCRIPT_DIR/nonrtric-controlpanel/nonrtric-gateway/config/application.yaml"
     A1_EL_URI_EXISTS=$(yq eval '.spring.cloud.gateway.routes[1].id' "$YAML_CONFIG_PATH")
     if [ "$A1_EL_URI_EXISTS" != "null" ]; then
         yq eval ".spring.cloud.gateway.routes[1].uri = \"http://$IP_ICS:$PORT_ICS\"" -i "$YAML_CONFIG_PATH"
@@ -138,27 +134,11 @@ fi
 
 cd nonrtric-controlpanel
 
-if ! docker ps --format '{{.Names}}' | grep -Eq "^nonrtric-controlpanel$" || ! docker ps --format '{{.Names}}' | grep -Eq "^nonrtric-gateway$"; then
-    echo "Starting docker-compose for the control panel and gateway..."
-    cd docker-compose
-    for CONTAINER_NAME in nonrtric-controlpanel nonrtric-gateway; do
-        if docker ps -aq -f name=^/${CONTAINER_NAME}$ | grep -q .; then
-            if docker ps -q -f name=^/${CONTAINER_NAME}$ | grep -q .; then
-                continue
-            fi
-            echo "Removing stopped Docker container '${CONTAINER_NAME}'..."
-            docker rm "${CONTAINER_NAME}" >/dev/null
-        fi
-    done
-    if ! sudo docker-compose -f docker-compose.yaml -f control-panel/docker-compose.yaml -f nonrtric-gateway/docker-compose.yaml up -d; then
-        echo "Docker Compose failed to start, attempting to restart Docker..."
-        sudo systemctl restart docker
-        echo "Retrying Docker Compose..."
-        sudo docker-compose -f docker-compose.yaml -f control-panel/docker-compose.yaml -f nonrtric-gateway/docker-compose.yaml up -d
-    fi
-    sudo systemctl restart docker
-    cd ..
-fi
+echo "Starting Docker Compose for the control panel and gateway..."
+cd docker-compose
+# Control Panel 2.6.0 is published on O-RAN SC snapshot registry
+CONTROL_PANEL_IMAGE_BASE="nexus3.o-ran-sc.org:10004/o-ran-sc/nonrtric-controlpanel" docker-compose -f docker-compose.yaml -f control-panel/docker-compose.yaml -f nonrtric-gateway/docker-compose.yaml up -d
+cd ..
 
 cd webapp-frontend
 # Disable Angular CLI analytics to prevent prompting during installation

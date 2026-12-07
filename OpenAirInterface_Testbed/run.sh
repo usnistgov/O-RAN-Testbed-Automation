@@ -31,13 +31,10 @@
 # Exit immediately if a command fails
 set -e
 
-USE_IMSCOPE=false
+USE_UE_IMSCOPE=false
+USE_CELL_IMSCOPE=false
 USE_SRSRAN_UE=false # Experimental
 USE_ZMQ_CHANNEL_EMULATOR=false
-SHOW_ZMQ_CHANNEL_EMULATOR_GUI=true
-if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
-    SHOW_ZMQ_CHANNEL_EMULATOR_GUI=false
-fi
 
 APTVARS="NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive"
 if ! command -v realpath &>/dev/null; then
@@ -51,19 +48,29 @@ cd "$SCRIPT_DIR"
 while [[ $# -gt 0 ]]; do
     case "$1" in
     --imscope)
-        USE_IMSCOPE=true
+        USE_UE_IMSCOPE=true
+        USE_CELL_IMSCOPE=true
         shift
         ;;
-    --no-imscope)
-        USE_IMSCOPE=false
+    --ue-imscope)
+        USE_UE_IMSCOPE=true
+        shift
+        ;;
+    --cell-imscope)
+        USE_CELL_IMSCOPE=true
         shift
         ;;
     *)
-        echo "Unknown argument: $1"
+        echo "ERROR: Unknown argument: $1"
         exit 1
         ;;
     esac
 done
+
+UE_IMSCOPE_ARG=""
+if [ "$USE_UE_IMSCOPE" = "true" ]; then
+    UE_IMSCOPE_ARG="--imscope"
+fi
 
 UE_DIRECTORY="$SCRIPT_DIR/User_Equipment"
 UE_READY_MESSAGE="Received PDU Session Establishment Accept"
@@ -93,8 +100,13 @@ if [ "$USE_SRSRAN_UE" = "true" ]; then
     # UE_READY_MESSAGE="Attaching UE..." # srsRAN_4G
 fi
 
-if [ "$USE_IMSCOPE" = "true" ] && [ ! -f "$SCRIPT_DIR/Next_Generation_Node_B/openairinterface5g/cmake_targets/ran_build/build/libimscope.so" ]; then
-    echo "ERROR: ImScope library not found. Rerun Next_Generation_Node_B/full_install.sh after setting USE_IMSCOPE=true."
+if [ "$USE_CELL_IMSCOPE" = "true" ] && [ ! -f "$SCRIPT_DIR/Next_Generation_Node_B/openairinterface5g/cmake_targets/ran_build/build/libimscope.so" ]; then
+    echo "ERROR: Cell ImScope library not found. Rerun Next_Generation_Node_B/full_install.sh after setting USE_IMSCOPE=true."
+    exit 1
+fi
+if [ "$USE_UE_IMSCOPE" = "true" ] && [ "$USE_SRSRAN_UE" != "true" ] &&
+    [ ! -f "$UE_DIRECTORY/openairinterface5g/cmake_targets/ran_build/build/libimscope.so" ]; then
+    echo "ERROR: UE ImScope library not found. Rerun User_Equipment/full_install.sh after setting USE_IMSCOPE=true."
     exit 1
 fi
 
@@ -115,7 +127,7 @@ if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
         UE_ZMQ_LIBRARY="$UE_DIRECTORY/openairinterface5g/cmake_targets/ran_build/build/liboai_zmqdevif.so"
     fi
     if [ ! -f "$GNB_ZMQ_LIBRARY" ] || [ ! -f "$UE_ZMQ_LIBRARY" ]; then
-        echo "ERROR: The Duranta gNodeB and selected UE must be built with ZeroMQ support."
+        echo "ERROR: Duranta gNodeB and selected UE must be built with ZeroMQ support."
         if [ ! -f "$GNB_ZMQ_LIBRARY" ]; then
             echo "Missing gNodeB library: $GNB_ZMQ_LIBRARY"
         fi
@@ -162,7 +174,7 @@ cd ../..
 echo
 echo -n "Waiting for AMF to be ready"
 attempt=0
-while ! ./5G_Core_Network/is_amf_ready.sh | grep -q "true"; do
+while ! "$SCRIPT_DIR/5G_Core_Network/is_amf_ready.sh" | grep -q "true"; do
     echo -n "."
     sleep 0.5
     attempt=$((attempt + 1))
@@ -176,13 +188,13 @@ echo -e "\nAMF is ready."
 cd Next_Generation_Node_B
 if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
     echo
-    ./install_scripts/run_zmq_channel_emulator.sh --show-ui "$SHOW_ZMQ_CHANNEL_EMULATOR_GUI"
+    ./install_scripts/run_zmq_channel_emulator.sh # --gui
     echo
     echo "Running DUs..."
     # The first DU ensures that the CU is ready (starting it)
     PRIMARY_CELL=${CELL_NUMBERS[0]}
     for CELL_NUMBER in "${CELL_NUMBERS[@]}"; do
-        if [ "$USE_IMSCOPE" = "true" ] && [ "$CELL_NUMBER" = "$PRIMARY_CELL" ]; then
+        if [ "$USE_CELL_IMSCOPE" = "true" ] && [ "$CELL_NUMBER" = "$PRIMARY_CELL" ]; then
             ./run_background_split_du.sh "$CELL_NUMBER" --imscope
         else
             ./run_background_split_du.sh "$CELL_NUMBER"
@@ -192,7 +204,7 @@ if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
 else
     echo
     echo "Running gNodeB..."
-    if [ "$USE_IMSCOPE" = "true" ]; then
+    if [ "$USE_CELL_IMSCOPE" = "true" ]; then
         ./run_background.sh --imscope
     else
         ./run_background.sh
@@ -215,7 +227,7 @@ if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
             echo "Using existing ZeroMQ instance for UE $UE_NUMBER."
             continue
         fi
-        ./run_background.sh "$UE_NUMBER"
+        ./run_background.sh "$UE_NUMBER" $UE_IMSCOPE_ARG
         stty sane || true
     done
     cd "$SCRIPT_DIR"
@@ -236,7 +248,7 @@ if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
                 echo "DU $CELL_NUMBER did not start after 60 seconds, exiting..."
                 exit 1
             fi
-            if ! ./is_running.sh | grep -Eq "(^|[ (])du${CELL_NUMBER}([ )]|$)"; then
+            if ! "$SCRIPT_DIR/Next_Generation_Node_B/is_running.sh" | grep -Eq "(^|[ (])du${CELL_NUMBER}([ )]|$)"; then
                 echo "ERROR: Could not start DU $CELL_NUMBER. Check $LOG_FILE for more information."
                 exit 1
             fi
@@ -256,7 +268,7 @@ else
             echo "gNodeB did not start after 60 seconds, exiting..."
             exit 1
         fi
-        if ! ./is_running.sh | grep -q "^gNodeB: RUNNING"; then
+        if ! "$SCRIPT_DIR/Next_Generation_Node_B/is_running.sh" | grep -q "^gNodeB: RUNNING"; then
             echo "ERROR: Could not start gNodeB. Check $LOG_FILE for more information."
             exit 1
         fi
@@ -270,7 +282,7 @@ if [ "$USE_ZMQ_CHANNEL_EMULATOR" != "true" ]; then
     echo "Running User Equipment..."
     cd "$UE_DIRECTORY"
     for UE_NUMBER in "${UE_NUMBERS[@]}"; do
-        ./run_background.sh "$UE_NUMBER"
+        ./run_background.sh "$UE_NUMBER" $UE_IMSCOPE_ARG
         stty sane || true
     done
     cd "$SCRIPT_DIR"
@@ -302,7 +314,7 @@ for UE_NUMBER in "${UE_NUMBERS[@]}"; do
             echo "UE $UE_NUMBER did not start after 120 seconds, exiting..."
             exit 1
         fi
-        if ! ./is_running.sh | grep -Eq "(^|[ (])ue${UE_NUMBER}([ )]|$)"; then
+        if ! "$SCRIPT_DIR/User_Equipment/is_running.sh" | grep -Eq "(^|[ (])ue${UE_NUMBER}([ )]|$)"; then
             echo "ERROR: Could not start UE $UE_NUMBER. Check $LOG_FILE for more information."
             exit 1
         fi

@@ -39,12 +39,10 @@ cd "$SCRIPT_DIR"
 
 USE_ZMQ_CHANNEL_EMULATOR=false
 
-if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
-    if pgrep -f "[z]mq_channel_emulator\.py" >/dev/null; then
-        echo "ZeroMQ Channel Emulator: RUNNING"
-    else
-        echo "ZeroMQ Channel Emulator: NOT_RUNNING"
-    fi
+if [ -n "$(./install_scripts/get_zmq_channel_emulator_config.sh --pids)" ]; then
+    echo "ZeroMQ Channel Emulator: RUNNING"
+elif [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
+    echo "ZeroMQ Channel Emulator: NOT_RUNNING"
 fi
 
 RUNNING_CUDU_NUMBERS=()
@@ -92,6 +90,10 @@ else
     else
         echo "gNodeB: NOT_RUNNING"
     fi
+fi
+
+if command -v docker >/dev/null && docker ps --format '{{.Names}} {{.Image}}' | grep -Eq '^adapter-gnb adapter-gnb(:latest)?$'; then
+    echo "O1_Adapter: RUNNING"
 fi
 
 # if pgrep -x "nr-softmodem" >/dev/null; then

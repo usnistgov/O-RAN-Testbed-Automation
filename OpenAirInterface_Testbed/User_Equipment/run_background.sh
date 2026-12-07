@@ -34,17 +34,15 @@ if ! command -v realpath &>/dev/null; then
     sudo env $APTVARS apt-get install -y coreutils
 fi
 
-SCRIPT_DIR=$(dirname "$(realpath "$0")")
+# Script directory from the called path, including symlinks
+SCRIPT_DIR="$(cd "$(dirname "$0")" >/dev/null 2>&1 && pwd)"
 cd "$SCRIPT_DIR"
 
 # Default values
 UE_NUMBER=1
 RFSIM_SERVER=0
+IMSCOPE_ENABLED=false
 USE_ZMQ_CHANNEL_EMULATOR=false
-SHOW_ZMQ_CHANNEL_EMULATOR_GUI=false
-if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
-    SHOW_ZMQ_CHANNEL_EMULATOR_GUI=false
-fi
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
@@ -57,8 +55,12 @@ while [[ $# -gt 0 ]]; do
         RFSIM_SERVER=1
         shift
         ;;
+    --imscope)
+        IMSCOPE_ENABLED=true
+        shift
+        ;;
     *)
-        echo "Unknown argument: $1"
+        echo "ERROR: Unknown argument: $1"
         exit 1
         ;;
     esac
@@ -76,10 +78,14 @@ if [ "$RFSIM_SERVER" -ne 0 ]; then
     RFSIM_SERVER_ARG="--rfsim-server"
 fi
 if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
-    "$SCRIPT_DIR/install_scripts/run_zmq_channel_emulator.sh" --show-ui "$SHOW_ZMQ_CHANNEL_EMULATOR_GUI"
+    "$SCRIPT_DIR/install_scripts/run_zmq_channel_emulator.sh" # --gui
 fi
 sudo -v # Ensure sudo session is active
-sudo setsid bash -c "exec stdbuf -oL -eL \"$SCRIPT_DIR/run.sh\" $UE_NUMBER $RFSIM_SERVER_ARG" </dev/null >/dev/null 2>&1 &
+if [ "$IMSCOPE_ENABLED" = "true" ]; then
+    sudo --preserve-env=DISPLAY,XAUTHORITY,WAYLAND_DISPLAY,XDG_RUNTIME_DIR setsid bash -c "exec stdbuf -oL -eL \"$SCRIPT_DIR/run.sh\" $UE_NUMBER $RFSIM_SERVER_ARG --imscope" </dev/null >/dev/null 2>&1 &
+else
+    sudo setsid bash -c "exec stdbuf -oL -eL \"$SCRIPT_DIR/run.sh\" $UE_NUMBER $RFSIM_SERVER_ARG" </dev/null >/dev/null 2>&1 &
+fi
 stty sane || true
 
 ATTEMPT=0

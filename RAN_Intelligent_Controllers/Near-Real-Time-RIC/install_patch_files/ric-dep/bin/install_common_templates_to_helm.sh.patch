@@ -1,0 +1,71 @@
+diff --git a/bin/install_common_templates_to_helm.sh b/bin/install_common_templates_to_helm.sh
+index d7328e4..47283c8 100755
+--- a/bin/install_common_templates_to_helm.sh
++++ b/bin/install_common_templates_to_helm.sh
+@@ -18,5 +18,8 @@
+ echo "Installing servecm (Chart Manager) and common templates to helm3"
+
+-helm plugin install https://github.com/jdolitsky/helm-servecm
++plugins=$(helm plugin list) || exit 1
++if ! printf '%s\n' "$plugins" | awk '{print $1}' | grep -qx servecm; then
++    helm plugin install https://github.com/jdolitsky/helm-servecm || exit 1
++fi
+ eval $(helm env |grep HELM_REPOSITORY_CACHE) 
+ echo ${HELM_REPOSITORY_CACHE}
+@@ -25,21 +28,31 @@ echo ${HELM_REPOSITORY_CACHE}
+ # so, we download it now before starting servecm, so that it's available when servecm
+ # tries to start the chartmuseum binary
+-curl -LO https://get.helm.sh/chartmuseum-v0.15.0-linux-386.tar.gz
+-tar xzvf chartmuseum-v0.15.0-linux-386.tar.gz
+-chmod +x ./linux-386/chartmuseum
+-cp ./linux-386/chartmuseum /usr/local/bin
++case "$(uname -m)" in
++    x86_64) CHARTMUSEUM_ARCH=amd64 ;;
++    aarch64) CHARTMUSEUM_ARCH=arm64 ;;
++    i386|i686) CHARTMUSEUM_ARCH=386 ;;
++    *) echo "Unsupported ChartMuseum architecture: $(uname -m)" >&2; exit 1 ;;
++esac
++CHARTMUSEUM_ARCHIVE="chartmuseum-v0.15.0-linux-${CHARTMUSEUM_ARCH}.tar.gz"
++curl -fLO "https://get.helm.sh/${CHARTMUSEUM_ARCHIVE}" || exit 1
++tar xzvf "$CHARTMUSEUM_ARCHIVE" || exit 1
++install -m 0755 "./linux-${CHARTMUSEUM_ARCH}/chartmuseum" /usr/local/bin/chartmuseum || exit 1
+
+-nohup helm servecm --port=8879 --context-path=/charts --storage local --storage-local-rootdir $HELM_REPOSITORY_CACHE/local/ <<EOF &
++mkdir -p "${HELM_REPOSITORY_CACHE}/local/" || exit 1
++SERVECM_LOG="${HELM_REPOSITORY_CACHE}/servecm.log"
++
++nohup helm servecm --port=8879 --context-path=/charts --storage local --storage-local-rootdir "$HELM_REPOSITORY_CACHE/local/" --disable-statefiles >"$SERVECM_LOG" 2>&1 <<EOF &
+ yes
+ EOF
+
+-CURL_CMD="curl --silent --output /dev/null  http://127.0.0.1:8879/charts"
+-`${CURL_CMD}`
+-READY=$?
+-while [ ${READY} != 0 ]; do
+-        echo "servecm not yet running. sleeping for 2 seconds"
+-        sleep 2
+-        `${CURL_CMD}`
+-        READY=$?
++deadline=$((SECONDS + 60))
++until curl --fail --silent --connect-timeout 2 --max-time 2 --output /dev/null http://127.0.0.1:8879/charts; do
++    if (( SECONDS >= deadline )); then
++        echo "servecm failed to become ready within 60 seconds (ChartMuseum: ${CHARTMUSEUM_ARCH}). Log: ${SERVECM_LOG}" >&2
++        tail -n 40 "$SERVECM_LOG" >&2
++        exit 1
++    fi
++    echo "servecm not yet running. sleeping for 2 seconds"
++    sleep 2
+ done
+ echo "servcm up and running"
+@@ -50,8 +63,8 @@ mkdir -p "${HELM_REPOSITORY_CACHE}/local/"
+
+ export COMMON_CHART_VERSION=$(cat ../ric-common/Common-Template/helm/ric-common/Chart.yaml | grep version | awk '{print $2}')
+-helm package -d /tmp ../ric-common/Common-Template/helm/ric-common
+-cp /tmp/ric-common-${COMMON_CHART_VERSION}.tgz "${HELM_REPOSITORY_CACHE}/local/"
++helm package -d /tmp ../ric-common/Common-Template/helm/ric-common || exit 1
++cp /tmp/ric-common-${COMMON_CHART_VERSION}.tgz "${HELM_REPOSITORY_CACHE}/local/" || exit 1
+ helm repo remove local
+-helm repo add local http://127.0.0.1:8879/charts
++helm repo add local http://127.0.0.1:8879/charts || exit 1
+
+ echo "checking that ric-common templates were added"

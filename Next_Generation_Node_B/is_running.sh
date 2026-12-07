@@ -39,18 +39,36 @@ cd "$SCRIPT_DIR"
 
 USE_ZMQ_CHANNEL_EMULATOR=true
 
-if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
-    if pgrep -f "[z]mq_channel_emulator\.py" >/dev/null; then
-        echo "ZeroMQ Channel Emulator: RUNNING"
-    else
-        echo "ZeroMQ Channel Emulator: NOT_RUNNING"
-    fi
+if [ -n "$(./install_scripts/get_zmq_channel_emulator_config.sh --pids)" ]; then
+    echo "ZeroMQ Channel Emulator: RUNNING"
+elif [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
+    echo "ZeroMQ Channel Emulator: NOT_RUNNING"
 fi
 
+RUNNING_GNB_COMPONENTS=()
 if pgrep -x "gnb" >/dev/null; then
+    RUNNING_GNB_COMPONENTS+=("gnb")
+fi
+if pgrep -x "ocu" >/dev/null; then
+    RUNNING_GNB_COMPONENTS+=("cu")
+fi
+while read -r PROCESS_LINE; do
+    DU_NUMBER=$(echo "$PROCESS_LINE" | sed -n 's|.*configs/split_du\([0-9][0-9]*\)\.yaml.*|\1|p')
+    if [ -n "$DU_NUMBER" ] && [[ ! " ${RUNNING_GNB_COMPONENTS[*]} " =~ " du$DU_NUMBER " ]]; then
+        RUNNING_GNB_COMPONENTS+=("du$DU_NUMBER")
+    fi
+done < <(pgrep -af "[o]du.*configs/split_du" || true)
+
+if [ "${#RUNNING_GNB_COMPONENTS[@]}" -gt 0 ]; then
+    echo "gNodeB: RUNNING (${RUNNING_GNB_COMPONENTS[*]})"
+elif pgrep -x "odu" >/dev/null; then
     echo "gNodeB: RUNNING"
 else
     echo "gNodeB: NOT_RUNNING"
+fi
+
+if [ "${GNB_STATUS_ONLY:-false}" = "true" ]; then
+    exit 0
 fi
 
 if command -v docker &>/dev/null; then
@@ -64,6 +82,6 @@ if command -v docker &>/dev/null; then
     fi
 fi
 
-if pgrep -f "[s]rc/o1_adapter" >/dev/null; then
+if pgrep -f "^$SCRIPT_DIR/ocudu_o1_adapter/venv/bin/python3 src/o1_adapter[.]py " >/dev/null; then
     echo "O1_Adapter: RUNNING"
 fi

@@ -1,38 +1,26 @@
 diff --git a/lib/mac/mac_dl/mac_cell_processor.cpp b/lib/mac/mac_dl/mac_cell_processor.cpp
-index 3b2fa98d0d..b88487548a 100644
+index 84610ca..f2af82b 100644
 --- a/lib/mac/mac_dl/mac_cell_processor.cpp
 +++ b/lib/mac/mac_dl/mac_cell_processor.cpp
-@@ -69,22 +69,14 @@ async_task<void> mac_cell_processor::start()
-   // Note: This is done in the control executor context to avoid concurrency with other CTRL procedures.
-   sched.handle_cell_activation(cell_cfg.cell_index);
+@@ -85,17 +85,11 @@ async_task<void> mac_cell_processor::start()
+     // Notify scheduler about activation (on the control executor to avoid concurrency with other CTRL procedures).
+     sched.handle_cell_activation(cell_cfg.cell_index);
  
--  return execute_and_continue_on_blocking(
--      cell_exec,
--      ctrl_exec,
--      timers,
--      [this]() noexcept OCUDU_RTSAN_NONBLOCKING {
--        if (state != cell_state::inactive) {
--          // No-op.
--          return;
--        }
-+  if (state != cell_state::inactive) {
-+    return launch_no_op_task();
-+  }
+-    // Switch to cell executor context to update state.
+-    CORO_AWAIT(defer_on_blocking(cell_exec, timers));
+-
+     if (state == cell_state::inactive) {
+       state = cell_state::active;
+       logger.info("cell={}: Cell was activated", cell_cfg.cell_index);
+     }
  
--        state = cell_state::active;
--        logger.info("cell={}: Cell was activated", cell_cfg.cell_index);
--      },
--      [this]() {
--        logger.warning("cell={}: Postponed cell start operation. Cause: Task queue is full", cell_cfg.cell_index);
--      });
-+  state = cell_state::active;
-+  logger.info("cell={}: Cell was activated", cell_cfg.cell_index);
-+
-+  return launch_no_op_task();
+-    // Switch back to ctrl executor context.
+-    CORO_AWAIT(defer_on_blocking(ctrl_exec, timers));
+-
+     CORO_RETURN();
+   });
  }
- 
- async_task<void> mac_cell_processor::stop()
-@@ -243,32 +235,21 @@ async_task<bool> mac_cell_processor::add_ue(const mac_ue_create_request& request
+@@ -263,32 +257,21 @@ async_task<bool> mac_cell_processor::add_ue(const mac_ue_create_request& request
    // > Create a MAC UE DL context.
    mac_dl_ue_context ue_inst(request);
  
@@ -67,7 +55,7 @@ index 3b2fa98d0d..b88487548a 100644
 -        return false;
 -      },
 -      [this, ue_index = request.ue_index]() {
--        logger.warning("ue={}: Postponed UE creation. Cause: Task queue is full", fmt::underlying(ue_index));
+-        logger.warning("ue={}: Postponed UE creation. Cause: Task queue is full", ue_index);
 -      });
 +  const du_ue_index_t ue_idx = ue_inst.get_ue_index();
 +  const rnti_t        rnti   = ue_inst.get_rnti();
@@ -79,7 +67,7 @@ index 3b2fa98d0d..b88487548a 100644
  }
  
  async_task<void> mac_cell_processor::remove_ue(const mac_ue_delete_request& request)
-@@ -307,18 +288,7 @@ async_task<bool> mac_cell_processor::addmod_bearers(du_ue_index_t
+@@ -327,17 +310,7 @@ async_task<bool> mac_cell_processor::addmod_bearers(du_ue_index_t
  {
    // Note: logical_channels must outlive the returned async_task completion.
  
@@ -92,8 +80,7 @@ index 3b2fa98d0d..b88487548a 100644
 -        return state == cell_state::active and ue_mng.addmod_bearers(ue_index, logical_channels);
 -      },
 -      [this, ue_index]() {
--        logger.warning("ue={}: Postponed UE bearer add/mod operation. Cause: Task queue is full",
--                       fmt::underlying(ue_index));
+-        logger.warning("ue={}: Postponed UE bearer add/mod operation. Cause: Task queue is full", ue_index);
 -      });
 +  return launch_no_op_task(state == cell_state::active and ue_mng.addmod_bearers(ue_index, logical_channels));
  }

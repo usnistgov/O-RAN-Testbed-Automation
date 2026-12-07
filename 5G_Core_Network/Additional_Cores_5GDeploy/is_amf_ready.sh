@@ -78,7 +78,7 @@ fi
 
 AMF_LOG=$(docker logs amf 2>&1)
 
-if ./is_running.sh >/dev/null 2>&1 | grep -q "NOT_RUNNING"; then
+if ! docker inspect --format '{{.State.Running}}' amf 2>/dev/null | grep -qx "true"; then
     echo false
     exit 0
 fi

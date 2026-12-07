@@ -1,0 +1,63 @@
+diff --git a/lib/scheduler/ue_scheduling/ue_fallback_scheduler.cpp b/lib/scheduler/ue_scheduling/ue_fallback_scheduler.cpp
+index f2c0f6869a..72b0db77f7 100644
+--- a/lib/scheduler/ue_scheduling/ue_fallback_scheduler.cpp
++++ b/lib/scheduler/ue_scheduling/ue_fallback_scheduler.cpp
+@@ -726,12 +726,25 @@ ue_fallback_scheduler::alloc_grant(ue&                                   u,
+ 
+   // Allocate PDCCH resources.
+   cell_slot_resource_allocator& pdcch_alloc = res_alloc[slot_offset];
+-  pdcch_dl_information*         pdcch =
+-      pdcch_sch.alloc_dl_pdcch_common(pdcch_alloc,
+-                                      u.crnti,
+-                                      ss_cfg.get_id(),
+-                                      aggregation_level::n4,
+-                                      u.get_pcell().channel_state_manager().get_recommended_beam());
++  bool has_srb1 = false;
++  if (is_retx) {
++    const auto& lc_sched_info = h_dl_retx->get_grant_params().lc_sched_info;
++    has_srb1 = std::any_of(
++        lc_sched_info.begin(), lc_sched_info.end(), [](const auto& lc) { return lc.lcid == LCID_SRB1; });
++  } else if (not u.logical_channels().has_pending_bytes(LCID_SRB0)) {
++    has_srb1 = u.logical_channels().has_pending_bytes(LCID_SRB1);
++  }
++
++  const search_space_info* type3_search_space = u.get_pcell().cfg().find_search_space(to_search_space_id(2));
++  pdcch_dl_information* pdcch = nullptr;
++  // After RRCSetup, the UE monitors this Type3 common search space for SRB1 PDCCH.
++  if (dci_type == dci_dl_rnti_config_type::c_rnti_f1_0 and has_srb1 and type3_search_space != nullptr and
++      type3_search_space->cfg->is_common_search_space()) {
++    pdcch = pdcch_sch.alloc_dl_pdcch_ue(
++        pdcch_alloc, u.crnti, u.get_pcell().cfg(), type3_search_space->cfg->get_id(), aggregation_level::n4);
++  } else {
++    pdcch = pdcch_sch.alloc_dl_pdcch_common(pdcch_alloc, u.crnti, ss_cfg.get_id(), aggregation_level::n4, u.get_pcell().channel_state_manager().get_recommended_beam());
++  }
+   if (pdcch == nullptr) {
+     logger.debug("rnti={}: Postponed PDU scheduling for slot={}. Cause: No space in PDCCH.", u.crnti, pdcch_alloc.slot);
+     // If there is no PDCCH space on this slot for this UE, then this slot should be avoided by the other UEs too.
+@@ -1326,8 +1339,15 @@ ue_fallback_scheduler::schedule_ul_srb(ue&
+   }
+ 
+   // Allocate PDCCH position.
+-  pdcch_ul_information* pdcch =
+-      pdcch_sch.alloc_ul_pdcch_common(pdcch_alloc, u.crnti, ss_cfg.get_id(), aggregation_level::n4, std::nullopt);
++  const search_space_info* type3_search_space = u.get_pcell().cfg().find_search_space(to_search_space_id(2));
++  pdcch_ul_information* pdcch = nullptr;
++  if (u.ue_cfg_dedicated()->is_ue_cfg_complete() and type3_search_space != nullptr and
++      type3_search_space->cfg->is_common_search_space()) {
++    pdcch = pdcch_sch.alloc_ul_pdcch_ue(
++        pdcch_alloc, u.crnti, u.get_pcell().cfg(), type3_search_space->cfg->get_id(), aggregation_level::n4);
++  } else {
++    pdcch = pdcch_sch.alloc_ul_pdcch_common(pdcch_alloc, u.crnti, ss_cfg.get_id(), aggregation_level::n4, std::nullopt);
++  }
+   if (pdcch == nullptr) {
+     logger.info("ue={} rnti={}: Failed to allocate PUSCH. Cause: No space in PDCCH.", u.ue_index, u.crnti);
+     return ul_srb_sched_outcome::stop_ul_scheduling;
+@@ -1410,7 +1430,7 @@ void ue_fallback_scheduler::fill_ul_srb_grant(ue&
+ 
+   // Fill PDSCH PDU.
+   msg.context.ue_index  = u.ue_index;
+-  msg.context.ss_id     = ss_cfg.get_id();
++  msg.context.ss_id     = pdcch.ctx.context.ss_id;
+   msg.context.k2        = k2;
+   msg.context.nof_retxs = h_ul->nof_retxs();
+   if (msg.context.nof_retxs == 0 and u.get_pcell().link_adaptation_controller().is_ul_olla_enabled()) {

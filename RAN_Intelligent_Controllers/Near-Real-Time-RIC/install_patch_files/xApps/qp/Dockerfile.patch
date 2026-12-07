@@ -1,0 +1,32 @@
+diff --git a/Dockerfile b/Dockerfile
+index c891f81..f73ea63 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -15,13 +15,16 @@
+ #   limitations under the License.
+ # ==================================================================================
+ #Python 3.11 miniconda
+-FROM continuumio/miniconda3:23.10.0-1
++FROM continuumio/miniconda3:23.10.0-1 AS conda
++FROM debian:bookworm-slim
++COPY --from=conda /opt/conda /opt/conda
++ENV PATH=/opt/conda/bin:$PATH
+ 
+ # RMR setup
+ RUN mkdir -p /opt/route/
+ 
+ # sdl uses hiredis which needs gcc
+-RUN apt update && apt install -y gcc musl-dev
++RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev musl-dev wget ca-certificates
+ 
+ # copy rmr libraries from builder image in lieu of an Alpine package
+ ARG RMRVERSION=4.9.0
+@@ -38,6 +41,8 @@ COPY setup.py /tmp
+ COPY LICENSE.txt /tmp/
+ RUN pip install /tmp
+ COPY src/ /src
++COPY insert.py /src/insert.py
+ # Run
+ ENV PYTHONUNBUFFERED 1
++ENV CONFIG_FILE=/opt/ric/config/config-file.json
+ CMD PYTHONPATH=/src:/usr/lib/python3.11/site-packages/:$PYTHONPATH run-qp.py

@@ -1,5 +1,5 @@
 diff --git a/examples/xApp/c/monitor/xapp_rc_moni.c b/examples/xApp/c/monitor/xapp_rc_moni.c
-index 345892a8..42ca0d60 100644
+index 7210881d..5d04a55d 100644
 --- a/examples/xApp/c/monitor/xapp_rc_moni.c
 +++ b/examples/xApp/c/monitor/xapp_rc_moni.c
 @@ -182,7 +182,8 @@ void log_octet_str_ran_param_value(const e2sm_rc_ind_hdr_frmt_1_t *hdr, byte_arr

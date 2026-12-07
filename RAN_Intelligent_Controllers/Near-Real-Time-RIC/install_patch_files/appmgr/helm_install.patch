@@ -1,0 +1,45 @@
+diff --git a/xapp_orchestrater/dev/xapp_onboarder/xapp_onboarder/helm_controller/xApp_builder.py b/xapp_orchestrater/dev/xapp_onboarder/xapp_onboarder/helm_controller/xApp_builder.py
+index ace97ae..42abba9 100644
+--- a/xapp_orchestrater/dev/xapp_onboarder/xapp_onboarder/helm_controller/xApp_builder.py
++++ b/xapp_orchestrater/dev/xapp_onboarder/xapp_onboarder/helm_controller/xApp_builder.py
+@@ -235,15 +235,13 @@ class xApp():
+             raise xAppError( "xApp " + self.chart_name + '-' + self.chart_version + " distribution failed. (Caused by: " + str(err) + ")" , err.status_code)
+ 
+     def install_chart_package(xapp_chart_name, version, namespace, overridefile):
+-        dirTomove = "/tmp/helm_template"
+-        try: 
+-          tar = tarfile.open(xapp_chart_name + "-" + version + ".tgz")
+-          tar.extractall()
+-          tar.close()
++        chart = "./" + xapp_chart_name + "-" + version + ".tgz"
++        try:
+           if overridefile != "":
+-            process = subprocess.run(["helm", "install", xapp_chart_name, "./" + xapp_chart_name, "-f", overridefile, "--namespace=" + namespace], stdout=PIPE, stderr=PIPE, check=True)
++            process = subprocess.run(["helm", "install", xapp_chart_name, chart, "-f", overridefile, "--namespace=" + namespace], stdout=PIPE, stderr=PIPE, check=True)
+           else:
+-            process = subprocess.run(["helm", "install", xapp_chart_name, "./" + xapp_chart_name, "--namespace=" + namespace], stdout=PIPE, stderr=PIPE, check=True)
++            process = subprocess.run(["helm", "install", xapp_chart_name, chart, "--namespace=" + namespace], stdout=PIPE, stderr=PIPE, check=True)
++          os.remove(chart)
+           status = 1
+         except subprocess.CalledProcessError as err:
+             print(err.stderr.decode())
+@@ -251,19 +249,10 @@ class xApp():
+         except Exception as err:
+             print(err)
+             status = 0
+-        if (os.getcwd() != dirTomove):
+-            subprocess.run(["mv", xapp_chart_name, dirTomove])
+-            PATH=xapp_chart_name + "-" + version + ".tgz"
+-            if os.path.isfile(PATH):
+-                subprocess.run(["mv", xapp_chart_name + "-" + version + ".tgz", dirTomove ])
+         return status
+ 
+     def uninstall_chart_package(xapp_chart_name, namespace, version):
+-        dirTomove = "/tmp/helm_template/"
+         try:
+-          subprocess.run(["rm", "-rf", dirTomove + xapp_chart_name])
+-          if version != "" :
+-            subprocess.run(["rm", "-rf", dirTomove+xapp_chart_name + "-" + version + ".tgz"])
+           process = subprocess.run(["helm", "delete", xapp_chart_name, "--namespace=" + namespace], stdout=PIPE, stderr=PIPE, check=True)
+           status = 1
+ 

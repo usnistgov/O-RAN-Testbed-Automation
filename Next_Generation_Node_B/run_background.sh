@@ -32,10 +32,6 @@
 set -e
 
 USE_ZMQ_CHANNEL_EMULATOR=true
-SHOW_ZMQ_CHANNEL_EMULATOR_GUI=true
-if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
-    SHOW_ZMQ_CHANNEL_EMULATOR_GUI=false
-fi
 
 APTVARS="NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive"
 if ! command -v realpath &>/dev/null; then
@@ -55,7 +51,7 @@ else
     fi
 
     if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
-        ./install_scripts/run_zmq_channel_emulator.sh --show-ui "$SHOW_ZMQ_CHANNEL_EMULATOR_GUI"
+        ./install_scripts/run_zmq_channel_emulator.sh # --gui
     fi
 
     echo "Starting gNodeB in background..."

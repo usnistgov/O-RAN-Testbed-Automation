@@ -80,6 +80,7 @@ if ! command -v k9s &>/dev/null; then
         # Clean up the installation directory if the download fails
         cd ..
         rm -rf "$HOME/k9s-installation"
+        exit 1
     fi
 else
     echo "Already installed k9s, skipping."

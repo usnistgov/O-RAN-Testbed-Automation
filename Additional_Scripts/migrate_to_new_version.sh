@@ -142,7 +142,7 @@ if [ -d Next_Generation_Node_B/srsRAN_Project ]; then
     sudo rm -rf configs/
     sudo rm -rf install_time.txt
     cd ..
-    echo "Successfully migrated from commit 09bb4a5bf215d666f64d5df560cbd29f1dd2457e to the new version. OCUDU will be installed on full_install.sh."
+    echo "Successfully migrated from commit 09bb4a5bf215d666f64d5df560cbd29f1dd2457e to the new version. OCUDU will be installed by full_install.sh."
     echo
 fi
 

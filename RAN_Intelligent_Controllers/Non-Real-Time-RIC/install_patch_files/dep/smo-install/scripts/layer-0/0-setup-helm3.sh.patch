@@ -1,0 +1,80 @@
+diff --git a/smo-install/scripts/layer-0/0-setup-helm3.sh b/smo-install/scripts/layer-0/0-setup-helm3.sh
+index 5932be9..0c00600 100755
+--- a/smo-install/scripts/layer-0/0-setup-helm3.sh
++++ b/smo-install/scripts/layer-0/0-setup-helm3.sh
+@@ -25,4 +25,15 @@
+ ###
+ #Helm package
++set -e
++
++case "$(uname -m)" in
++x86_64) ARCH=amd64 ;;
++aarch64 | arm64) ARCH=arm64 ;;
++*)
++    echo "Unsupported architecture: $(uname -m)" >&2
++    exit 1
++    ;;
++esac
++
+ SCRIPT=$(readlink -f "$0")
+ SCRIPT_PATH=$(dirname "$SCRIPT")
+@@ -42,7 +53,7 @@ else
+     echo "Helm is not installed. Installing helm ..."
+     cd /tmp
+-    wget https://get.helm.sh/helm-v3.12.3-linux-amd64.tar.gz
+-    tar xvfz /tmp/helm-v3.12.3-linux-amd64.tar.gz
+-    sudo mv linux-amd64/helm /usr/local/bin/helm
++    wget https://get.helm.sh/helm-v3.12.3-linux-${ARCH}.tar.gz
++    tar xvfz /tmp/helm-v3.12.3-linux-${ARCH}.tar.gz
++    sudo mv "linux-${ARCH}/helm" /usr/local/bin/helm
+ fi
+
+@@ -59,5 +70,21 @@ fi
+
+ # Check whether helm-push is installed and if not install it
+-if helm plugin list | awk '{print $1}' | grep -w -q "cm-push"; then
++if [ "$ARCH" = arm64 ]; then
++    TAR_VERSION=v0.10.3
++    HELM_PLUGINS=$(helm env HELM_PLUGINS)
++    PLUGIN_VERSION=$(helm plugin list | awk '$1 == "cm-push" {print $2}')
++    if [ "$PLUGIN_VERSION" != "${TAR_VERSION#v}" ] ||
++        ! LC_ALL=C file -b "$HELM_PLUGINS/helm-push/bin/helm-cm-push" | grep -q 'ARM aarch64' ||
++        ! helm cm-push --help >/dev/null 2>&1; then
++        TAR_FILE=helm-push_${TAR_VERSION#v}_linux_${ARCH}.tar.gz
++        echo "Installing native Helm cm-push ${TAR_VERSION}..."
++        DOWNLOAD_DIR=$(mktemp -d)
++        trap 'rm -rf "$DOWNLOAD_DIR"' EXIT
++        wget -O "$DOWNLOAD_DIR/$TAR_FILE" "https://github.com/chartmuseum/helm-push/releases/download/$TAR_VERSION/$TAR_FILE"
++        mkdir -p "$HELM_PLUGINS/helm-push"
++        tar -xzf "$DOWNLOAD_DIR/$TAR_FILE" -C "$HELM_PLUGINS/helm-push"
++        helm cm-push --help >/dev/null
++    fi
++elif helm plugin list | awk '{print $1}' | grep -w -q "cm-push"; then
+     echo "Helm cm-push plugin is already installed. Skipping installation."
+ else
+@@ -90,9 +117,16 @@ else
+     helm plugin install ../../onap_oom/kubernetes/helm/plugins/undeploy/
+ fi
+-if helm plugin list | awk '{print $1}' | grep -w -q "deploy"; then
++DEPLOY_PLUGIN=$(realpath ../../onap_oom/kubernetes/helm/plugins/deploy) || exit 1
++HELM_PLUGINS=$(helm env HELM_PLUGINS) || exit 1
++if [ "$HELM_PLUGINS/deploy" -ef "$DEPLOY_PLUGIN" ]; then
+     echo "Helm deploy plugin is already installed. Skipping installation."
+ else
+-    echo "Helm deploy plugin is not installed. Installing deploy plugin ..."
+-    helm plugin install ../../onap_oom/kubernetes/helm/plugins/deploy/
++    if [ -L "$HELM_PLUGINS/deploy" ]; then
++        unlink "$HELM_PLUGINS/deploy" || exit 1
++    elif [ -e "$HELM_PLUGINS/deploy" ]; then
++        helm plugin uninstall deploy || exit 1
++    fi
++    echo "Installing the Helm deploy plugin from this checkout..."
++    helm plugin install "$DEPLOY_PLUGIN" || exit 1
+ fi
+
+@@ -102,3 +136,3 @@ helm repo add strimzi https://strimzi.io/charts/
+ helm repo add openebs https://openebs.github.io/openebs
+ helm repo add mariadb-operator https://helm.mariadb.com/mariadb-operator
+-helm repo update
+\ No newline at end of file
++helm repo update

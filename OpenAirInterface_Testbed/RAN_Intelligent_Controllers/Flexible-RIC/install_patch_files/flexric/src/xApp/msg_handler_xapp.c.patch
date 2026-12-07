@@ -1,5 +1,5 @@
 diff --git a/src/xApp/msg_handler_xapp.c b/src/xApp/msg_handler_xapp.c
-index 4bb56979..6cb56dc0 100644
+index feb0e4e4..8eb69d09 100644
 --- a/src/xApp/msg_handler_xapp.c
 +++ b/src/xApp/msg_handler_xapp.c
 @@ -252,6 +252,7 @@ sm_ind_data_t ind_sm_payload(ric_indication_t const* src)

@@ -1,0 +1,58 @@
+diff --git a/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_RA.c b/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_RA.c
+index 353e8f4574..cb3baf570e 100644
+--- a/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_RA.c
++++ b/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_RA.c
+@@ -12,6 +12,7 @@
+ #include "nr_mac_gNB.h"
+ #include "mac_proto.h"
+ #include "openair2/COMMON/mac_messages_types.h"
++#include "openair2/F1AP/f1ap_ids.h"
+ 
+ /* Utils */
+ #include "common/utils/LOG/log.h"
+@@ -76,6 +77,20 @@ static nr_rapid_check_t check_rapid_for_prach_occasion(nr_cell_sched_t *cell, ui
+   return check;
+ }
+ 
++/* Release all state for an RA UE discarded before connection. */
++static void discard_ra_ue(gNB_MAC_INST *mac, rnti_t rnti)
++{
++  NR_UE_info_t *ue = remove_ra_ue(&mac->UE_info, rnti);
++  if (du_exists_f1_ue_data(rnti)) {
++    if (ue)
++      nr_mac_request_release_ue(mac, ue);
++    du_remove_f1_ue_data(rnti);
++    nr_rlc_remove_ue(rnti);
++  }
++  if (ue)
++    release_nr_ue_inst(&mac->UE_info.uid_allocator, ue);
++}
++
+ static int16_t ssb_index_from_prach(nr_cell_sched_t *cell,
+                                     frame_t frameP,
+                                     slot_t slotP,
+@@ -2222,11 +2237,9 @@ bool nr_check_Msg4_MsgB_Ack(gNB_MAC_INST *nr_mac, nr_cell_sched_t *cell, frame_t
+         // we configure the UE using common search space with DCIX0 while waiting for a reconfiguration
+         configure_UE_BWP(cell, scc, UE, false, NR_SearchSpace__searchSpaceType_PR_common, -1, -1);
+         if (!transition_ra_connected_nr_ue(nr_mac, UE))
+-          release_nr_ue_inst(&nr_mac->UE_info.uid_allocator, UE);
++          return true; /* transition freed the UE; do not access sched_ctrl */
+       } else {  // in case of  UE reject
+-        NR_UE_info_t *ue = remove_ra_ue(&nr_mac->UE_info, UE->rnti);
+-        if (ue)
+-          release_nr_ue_inst(&nr_mac->UE_info.uid_allocator, ue);
++        discard_ra_ue(nr_mac, UE->rnti);
+         return true;
+       }
+     } else {
+@@ -2294,9 +2307,7 @@ void nr_schedule_RA(gNB_MAC_INST *mac,
+     }
+   }
+   for (int i = 0; i < num_release; i++) {
+-    NR_UE_info_t *UE = remove_ra_ue(&mac->UE_info, to_release[i]);
+-    DevAssert(UE); // must exist, otherwise would not be handled here
+-    release_nr_ue_inst(&mac->UE_info.uid_allocator, UE);
++    discard_ra_ue(mac, to_release[i]);
+   }
+   stop_meas(&cell->schedule_ra);
+ }

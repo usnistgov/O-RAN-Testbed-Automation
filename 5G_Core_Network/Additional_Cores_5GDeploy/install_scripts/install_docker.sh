@@ -74,6 +74,37 @@ else
 fi
 
 APTVARS="NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive"
+ensure_docker_compose() {
+    if ! docker compose version >/dev/null 2>&1; then
+        local COMPOSE_PACKAGE=docker-compose-v2
+        if [ "$(dpkg-query -W -f='${db:Status-Status}' docker-ce-cli 2>/dev/null)" = installed ]; then
+            COMPOSE_PACKAGE=docker-compose-plugin
+        fi
+        sudo env $APTVARS apt-get install -y --no-remove "$COMPOSE_PACKAGE"
+        docker compose version >/dev/null
+    fi
+}
+
+if command -v docker >/dev/null && command -v dockerd >/dev/null; then
+    if [ "$USE_SYSTEMCTL" = true ] && ! docker info >/dev/null 2>&1 && ! sudo docker info >/dev/null 2>&1; then
+        sudo systemctl start docker
+        sudo docker info >/dev/null
+    fi
+    if OUTPUT=$(docker info 2>&1 >/dev/null); then
+        ensure_docker_compose
+        echo "Docker Engine and Compose are ready."
+        exit 0
+    elif sudo docker info >/dev/null 2>&1; then
+        if [ -n "$FIXED_DOCKER_PERMS" ] || ! grep -qi 'permission denied' <<<"$OUTPUT"; then
+            echo "ERROR: Unable to access the running Docker daemon." >&2
+            exit 1
+        fi
+        ensure_docker_compose
+        echo "WARNING: Docker is running, but the current user does not have permission to access it." >&2
+        exit 0
+    fi
+fi
+
 if ! command -v jq >/dev/null 2>&1; then
     echo "Installing jq to process JSON files..."
     sudo env $APTVARS apt-get install -y jq
@@ -83,17 +114,21 @@ USE_DOCKER_CE=1
 if [ "$USE_DOCKER_CE" -eq 0 ]; then # Use docker.io
     DOCKERV="29.1"
 
-    # Select a compatible Docker version for Ubuntu 20.*
+    # Select a compatible Docker version for Ubuntu 20.* and 26.04
     if [[ ${UBUNTU_RELEASE} == 20.* ]]; then
         DOCKERV="26.1"
+    elif [[ ${UBUNTU_RELEASE} == 26.04 ]]; then
+        DOCKERV="29."
     fi
 
 else # Use docker-ce
     DOCKERV="29.5"
 
-    # Select a compatible Docker version for Ubuntu 20.*
+    # Select a compatible Docker version for Ubuntu 20.* and 26.04
     if [[ ${UBUNTU_RELEASE} == 20.* ]]; then
         DOCKERV="28.1"
+    elif [[ ${UBUNTU_RELEASE} == 26.04 ]]; then
+        DOCKERV="29."
     fi
 
     UBUNTU_CODENAME=$(grep -oP '^UBUNTU_CODENAME=\K.*' /etc/os-release 2>/dev/null)
@@ -146,20 +181,13 @@ echo
 
 # Install Docker with the specified or latest available version
 echo "Installing Docker..."
-if ! command -v dockerd >/dev/null 2>&1 || ! command -v docker >/dev/null 2>&1; then
-    if [ "$USE_DOCKER_CE" -eq 0 ]; then
-        sudo env $APTVARS apt-get install -y $APTOPTS "docker.io=$DOCKERVERSION"
-    else
-        sudo env $APTVARS apt-get install -y $APTOPTS "docker-ce=$DOCKERVERSION"
+if [ "$USE_DOCKER_CE" -eq 0 ]; then
+    sudo env $APTVARS apt-get install -y $APTOPTS "docker.io=$DOCKERVERSION"
+else
+    if dpkg -s docker-compose-v2 >/dev/null 2>&1; then
+        sudo env $APTVARS apt-get remove -y docker-compose-v2
     fi
-fi
-if ! command -v docker >/dev/null 2>&1 || [ ! -e /usr/bin/docker ]; then
-    echo "Docker CLI not found. Attempting to reinstall..."
-    if [ "$USE_DOCKER_CE" -eq 0 ]; then
-        sudo env $APTVARS apt-get install --reinstall -y $APTOPTS "docker.io=$DOCKERVERSION"
-    else
-        sudo env $APTVARS apt-get install --reinstall -y $APTOPTS "docker-ce-cli=$DOCKERVERSION"
-    fi
+    sudo env $APTVARS apt-get install -y $APTOPTS "docker-ce=$DOCKERVERSION" "docker-ce-cli=$DOCKERVERSION" containerd.io docker-buildx-plugin docker-compose-plugin
 fi
 
 # Configure Docker daemon
@@ -262,7 +290,7 @@ if [ "$USE_SYSTEMCTL" = true ]; then
         ((ATTEMPT++))
     done
 
-    if ! sudo systemctl is-active --quiet docker; then
+    if ! sudo systemctl is-active --quiet docker || ! sudo docker info >/dev/null; then
         echo "Failed to start Docker after $MAX_ATTEMPTS attempts."
         exit 1
     else
@@ -318,4 +346,5 @@ else
     echo "Successfully started Docker."
 fi
 
+ensure_docker_compose
 echo "Successfully completed Docker $DOCKERVERSION installation."

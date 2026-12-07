@@ -31,7 +31,7 @@
 #include "../sm/gtp_sm/gtp_sm_id.h"
 #include "../sm/kpm_sm/kpm_sm_id_wrapper.h"
 #include "../sm/rc_sm/rc_sm_id.h"
-
+#include "../sm/ccc_sm/ccc_sm_id.h"
 #include "../../test/rnd/fill_rnd_data_rc.h"
 #include "../../test/rnd/fill_rnd_data_kpm.h"
 
@@ -162,7 +162,7 @@ e42_xapp_t* init_e42_xapp(fr_args_t const* args)
   e42_xapp_t* xapp = calloc(1, sizeof(*xapp));
   assert(xapp != NULL && "Memory exhausted");
 
-  uint32_t const port = 36422;
+  uint16_t port = args->e42_port;
 
   char* addr = get_near_ric_ip(args);
   defer({ free(addr); } );
@@ -387,6 +387,7 @@ bool valid_ran_func_id(uint16_t ran_func_id)\
       || ran_func_id == SM_GTP_ID
       || ran_func_id == SM_KPM_ID
       || ran_func_id == SM_RC_ID
+      || ran_func_id == SM_CCC_ID
     )
     return true;
 

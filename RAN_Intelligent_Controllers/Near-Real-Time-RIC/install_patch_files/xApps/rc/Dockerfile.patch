@@ -1,0 +1,17 @@
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -3,6 +3,7 @@
+ ENV PATH=/opt/go/1.14/bin:$PATH
+ ENV PATH $PATH:/usr/local/bin
+ RUN echo $PATH
++ARG QEMU_GUEST_BASE
+ RUN go version
+ ENV GOPATH /go
+ ENV GOBIN /go/bin
+@@ -64,4 +65,6 @@
+ RUN ldconfig
+ WORKDIR /go/src/gerrit.o-ran-sc.org/r/ric-app/rc
+ COPY --from=rcbuild /go/src/gerrit.o-ran-sc.org/r/ric-app/rc/rc .
++ARG QEMU_GUEST_BASE
++ENV QEMU_GUEST_BASE=${QEMU_GUEST_BASE}
+ CMD ./rc

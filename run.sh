@@ -45,16 +45,33 @@ SCRIPT_DIR=$(dirname "$(realpath "$0")")
 cd "$SCRIPT_DIR"
 
 UE_DIRECTORY="$SCRIPT_DIR/User_Equipment"
+
 if [ "$USE_DURANTA_UE" = "true" ]; then
-    UE_DIRECTORY="$SCRIPT_DIR/OpenAirInterface_Testbed/User_Equipment"
+    UE_DIRECTORY="$SCRIPT_DIR/User_Equipment/OpenAirInterface_UE"
 
     if [ ! -f "$UE_DIRECTORY/run_background.sh" ]; then
         echo "User Equipment run script not found."
         exit 1
     fi
     if grep -q "USE_ZMQ_CHANNEL_EMULATOR=false" "$UE_DIRECTORY/run_background.sh"; then
-        echo "ERROR: USE_DURANTA_UE=true, but USE_ZMQ_CHANNEL_EMULATOR=false. Enable the ZeroMQ channel emulator by following the instructions in the link below, then try again."
+        echo "ERROR: USE_DURANTA_UE is true, but USE_ZMQ_CHANNEL_EMULATOR=false. Enable the ZeroMQ channel emulator for the OpenAirInterface_Testbed UE by following the instructions in the link below, then try again."
         echo "    https://github.com/usnistgov/O-RAN-Testbed-Automation/tree/main/OpenAirInterface_Testbed#simulating-multiple-ues-and-cells-with-a-zeromq-channel-emulator"
+        exit 1
+    fi
+    if [ ! -f "$UE_DIRECTORY/openairinterface5g/cmake_targets/ran_build/build/liboai_zmqdevif.so" ]; then
+        echo 'ERROR: Duranta UE ZeroMQ device library not found. Build the UE with RADIO_TYPE="ZMQ".'
+        exit 1
+    fi
+fi
+
+if [ "$USE_DURANTA_UE" != "true" ] && [ -f "Next_Generation_Node_B/configs/gnb.yaml" ] && [ "$(yq eval '.cell_cfg.csi.ssb_rsrp_report_enabled // false' Next_Generation_Node_B/configs/gnb.yaml)" = "true" ]; then
+    echo "WARNING: srsRAN_4G UE does not support SSB-RSRP CSI reports. Set USE_DURANTA_UE to true in run.sh and generate_configurations.sh, then regenerate the configurations."
+    echo
+    echo "Do you want to proceed? (Y/n)"
+    read -r CONFIRM
+    CONFIRM=$(echo "${CONFIRM:-y}" | tr '[:upper:]' '[:lower:]')
+    if [[ "$CONFIRM" != "y" && "$CONFIRM" != "yes" ]]; then
+        echo "Aborted."
         exit 1
     fi
 fi

@@ -91,7 +91,7 @@ fi
 COUNT=0
 MAX_COUNT=5
 sleep 1
-while [ $COUNT -lt $MAX_COUNT ]; do
+while [ "$COUNT" -lt "$MAX_COUNT" ]; do
     IS_RUNNING=$(./is_running.sh)
     if [ -z "$UE_NUMBER" ]; then
         if echo "$IS_RUNNING" | grep -q "User Equipment: NOT_RUNNING"; then

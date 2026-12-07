@@ -125,6 +125,11 @@ if [[ ! -f "$JSON_FILE" ]]; then
     echo "{}" >"$JSON_FILE"
 fi
 
+if ! jq empty "$JSON_FILE" &>/dev/null; then
+    echo "ERROR: JSON invalid in file $JSON_FILE"
+    exit 1
+fi
+
 # Remove the repository if it exists and is not a git repository
 if [[ -d "$NAME" && ! -d "$NAME/.git" ]]; then
     echo "Removing $NAME directory because it is not a git repository..."

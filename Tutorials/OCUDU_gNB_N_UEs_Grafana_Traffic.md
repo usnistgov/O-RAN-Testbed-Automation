@@ -91,7 +91,7 @@ Generate matching configurations for UEs 1, 2, and 3, cells 1 and 2, and the Zer
 ./run.sh
 ```
 
-The following channel emulator interface should appear, showing that UE 1 connects to Cell 1, UE 2 connects to Cell 2, and UE 3 connects to Cell 1.
+The channel emulator starts without a window. To use the optional GUI, run `./Next_Generation_Node_B/install_scripts/run_zmq_channel_emulator.sh --gui` after generating the configurations and before running `./run.sh`. The window shows the configured paths between each UE and cell.
 <div align="center">
   <img src="assets/channel_emulator.png" alt="Channel Emulator" width="50%">
 </div>
@@ -376,7 +376,7 @@ The configuration generated earlier uses UEs 1, 2, and 3 with cells 1 and 2. Ver
 
 The output should report all three UEs, the gNodeB, and the ZeroMQ channel emulator as running. Generate traffic for each UE separately to compare their measurements in Grafana.
 
-Both cells are configured even if Grafana initially reports only one cell with active UEs. That panel counts cells currently serving a UE; UE-to-cell paths can be adjusted in the ZeroMQ channel emulator interface.
+Both cells are configured even if Grafana initially reports only one cell with active UEs. That panel counts cells currently serving a UE. Adjust the paths with `./Next_Generation_Node_B/additional_scripts/run_interactive_channel_emulator.sh` or the optional GUI.
 
 List the PDU session addresses assigned to the running UEs with:
 

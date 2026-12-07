@@ -5,6 +5,7 @@ The User Equipment (UE) is a simulated device utilizing the srsRAN_4G software p
 ## Usage
 
 - **Compile**: Use `./full_install.sh` to build and install the UE software.
+- **Tests**: Use `./run_tests.sh` to build and run software tests separately from installation.
 - **Generate Configurations**: Use `./generate_configurations.sh` to create configuration files.
   - Configuration files can be accessed and modified in the `configs` directory.
 - **Start the UE**: Use `./run.sh` to start the UE, or `./run_background.sh` to run it as a background process where the output is redirected to `logs/ue1_stdout.txt`.

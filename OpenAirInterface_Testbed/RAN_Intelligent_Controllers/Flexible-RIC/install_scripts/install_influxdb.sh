@@ -101,5 +101,5 @@ if [ -f influxdata-archive.key ]; then
     sudo rm -f influxdata-archive.key
 fi
 
-echo "Successfully installed InfluxDB 2.x"
+echo "Successfully installed InfluxDB 2.x."
 echo "InfluxDB 2.x is running on port 8086 and will not start on boot."

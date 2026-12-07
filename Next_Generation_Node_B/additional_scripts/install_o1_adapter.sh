@@ -28,6 +28,7 @@
 # damage to property. The software developed by NIST employees is not subject to
 # copyright protection within the United States.
 
+# Exit immediately if a command fails
 set -e
 
 CURRENT_DIR=$(pwd)
@@ -44,10 +45,7 @@ if [ ! -d "ocudu_netconf" ]; then
     ./install_scripts/git_clone.sh https://gitlab.com/ocudu/ocudu_elements/ocudu_oran_apps/ocudu_netconf.git
 fi
 
-# If docker is not installed
-if ! command -v docker &>/dev/null; then
-    ./install_scripts/install_docker.sh
-fi
+./install_scripts/install_docker.sh
 
 if ! command -v lazydocker &>/dev/null; then
     ./install_scripts/install_lazydocker.sh

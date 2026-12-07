@@ -47,13 +47,13 @@ cd "$PARENT_DIR"
 
 # Apply patch to OCUDU to support kernel headers that do not define SCTP_SEND_FAILED_EVENT
 cd ocudu
-git restore lib/gateways/sctp_network_gateway_common_impl.cpp
-if [ ! -f "lib/gateways/sctp_network_gateway_common_impl.cpp.previous" ]; then
-    cp lib/gateways/sctp_network_gateway_common_impl.cpp lib/gateways/sctp_network_gateway_common_impl.cpp.previous
-    cp lib/gateways/sctp_network_gateway_common_impl.cpp.previous "$PARENT_DIR/install_patch_files/ocudu/lib/gateways/sctp_network_gateway_common_impl.previous.cpp"
+git restore lib/gateways/sctp_network_gateway_common_impl.h
+if [ ! -f "lib/gateways/sctp_network_gateway_common_impl.h.previous" ]; then
+    cp lib/gateways/sctp_network_gateway_common_impl.h lib/gateways/sctp_network_gateway_common_impl.h.previous
+    cp lib/gateways/sctp_network_gateway_common_impl.h.previous "$PARENT_DIR/install_patch_files/ocudu/lib/gateways/sctp_network_gateway_common_impl.previous.h"
 fi
-echo "Patching sctp_network_gateway_common_impl.cpp..."
-git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ocudu/lib/gateways/sctp_network_gateway_common_impl.cpp.patch"
+echo "Patching sctp_network_gateway_common_impl.h..."
+git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ocudu/lib/gateways/sctp_network_gateway_common_impl.h.patch"
 cd ..
 
 # Apply patch to OCUDU to ensure yaml-cpp imported targets are globally visible before aliasing
@@ -75,23 +75,44 @@ echo "Patching E2SM-KPM style 3 multi-metric reports..."
 git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ocudu/lib/e2/e2sm/e2sm_kpm/multi_metric_style3.patch"
 cd ..
 
+# Decode CSI SSB-RSRP and report its distribution through E2SM-KPM
+cd ocudu
+git restore lib/ran/csi_report/csi_report_on_puxch_helpers.cpp tests/unittests/ran/csi_report/csi_report_on_pucch_helpers_test.cpp
+git restore apps/units/flexible_o_du/o_du_high/du_high/du_high_config.h apps/units/flexible_o_du/o_du_high/du_high/du_high_config_cli11_schema.cpp apps/units/flexible_o_du/o_du_high/du_high/du_high_config_translators.cpp apps/units/flexible_o_du/o_du_high/du_high/du_high_config_yaml_writer.cpp
+git restore include/ocudu/scheduler/config/csi_helper.h include/ocudu/scheduler/scheduler_metrics.h
+git restore lib/e2/e2sm/e2sm_kpm/e2sm_kpm_du_meas_provider_impl.cpp lib/e2/e2sm/e2sm_kpm/e2sm_kpm_du_meas_provider_impl.h
+git restore lib/ran/csi_report/csi_report_config_helpers.cpp lib/scheduler/config/builder/csi_meas_config.cpp lib/scheduler/config/csi_helper.cpp lib/scheduler/config/ran_cell_config_helper.cpp lib/scheduler/logging/cell_metrics_handler.cpp lib/scheduler/logging/cell_metrics_handler.h
+git restore tests/unittests/e2/e2sm_kpm_meas_provider_metrics_test.cpp tests/unittests/scheduler/config/csi_helper_test.cpp
+echo "Patching CSI SSB-RSRP decoding..."
+git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ocudu/lib/ran/csi_report/l1_rsrp_mapping.patch"
+echo "Patching SSB-RSRP CSI configuration and E2SM-KPM reporting..."
+git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ocudu/lib/e2/e2sm/e2sm_kpm/ssb_rsrp_kpm.patch"
+cd ..
+
+# Schedule post-RRC-Setup C-RNTI PDCCH in the configured Type3 common search space
+cd ocudu
+git restore lib/scheduler/ue_scheduling/ue_fallback_scheduler.cpp
+echo "Patching fallback PDCCH search-space selection..."
+git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ocudu/lib/scheduler/ue_scheduling/ue_fallback_scheduler.cpp.patch"
+cd ..
+
 # Apply patches when the number of processors is low to allow OCUDU startup, UE attach, and PDU session establishment
 # For more information, see https://gitlab.com/ocudu/ocudu/-/work_items/571
 cd ocudu
 git restore lib/mac/mac_dl/mac_cell_processor.cpp
 if [ ! -f "lib/mac/mac_dl/mac_cell_processor.cpp.previous" ]; then
     cp lib/mac/mac_dl/mac_cell_processor.cpp lib/mac/mac_dl/mac_cell_processor.cpp.previous
-    cp lib/mac/mac_dl/mac_cell_processor.cpp.previous "$PARENT_DIR/install_patch_files/ocudu/lib/mac/mac_dl/mac_cell_processor.cpp.previous"
+    cp lib/mac/mac_dl/mac_cell_processor.cpp.previous "$PARENT_DIR/install_patch_files/ocudu/lib/mac/mac_dl/mac_cell_processor.previous.cpp"
 fi
 git restore lib/rlc/rlc_tx_tm_entity.cpp
 if [ ! -f "lib/rlc/rlc_tx_tm_entity.cpp.previous" ]; then
     cp lib/rlc/rlc_tx_tm_entity.cpp lib/rlc/rlc_tx_tm_entity.cpp.previous
-    cp lib/rlc/rlc_tx_tm_entity.cpp.previous "$PARENT_DIR/install_patch_files/ocudu/lib/rlc/rlc_tx_tm_entity.cpp.previous"
+    cp lib/rlc/rlc_tx_tm_entity.cpp.previous "$PARENT_DIR/install_patch_files/ocudu/lib/rlc/rlc_tx_tm_entity.previous.cpp"
 fi
 git restore lib/rlc/rlc_tx_am_entity.cpp
 if [ ! -f "lib/rlc/rlc_tx_am_entity.cpp.previous" ]; then
     cp lib/rlc/rlc_tx_am_entity.cpp lib/rlc/rlc_tx_am_entity.cpp.previous
-    cp lib/rlc/rlc_tx_am_entity.cpp.previous "$PARENT_DIR/install_patch_files/ocudu/lib/rlc/rlc_tx_am_entity.cpp.previous"
+    cp lib/rlc/rlc_tx_am_entity.cpp.previous "$PARENT_DIR/install_patch_files/ocudu/lib/rlc/rlc_tx_am_entity.previous.cpp"
 fi
 if [ "$(nproc)" -le 4 ] || [ "$OVERRIDE_PCELL_EXECUTOR_PATCHES" = "true" ]; then
     echo "Patching mac_cell_processor.cpp, rlc_tx_tm_entity.cpp, and rlc_tx_am_entity.cpp..."
@@ -101,6 +122,13 @@ if [ "$(nproc)" -le 4 ] || [ "$OVERRIDE_PCELL_EXECUTOR_PATCHES" = "true" ]; then
 else
     echo "Skipping patching mac_cell_processor.cpp, rlc_tx_tm_entity.cpp, and rlc_tx_am_entity.cpp since the number of processors is greater than 4."
 fi
+cd ..
+
+# Include mandatory UE AMBR when target handover setup contains DRBs
+cd ocudu
+git restore lib/cu_cp/routines/mobility/intra_cu_handover_routine.cpp
+echo "Patching target handover UE AMBR..."
+git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ocudu/lib/cu_cp/intra_cu_handover_ambr.patch"
 cd ..
 
 echo

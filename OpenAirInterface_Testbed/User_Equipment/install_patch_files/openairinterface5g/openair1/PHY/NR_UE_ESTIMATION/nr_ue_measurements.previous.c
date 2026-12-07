@@ -23,6 +23,9 @@
 
 #define K1 ((long long int) 512)
 #define K2 ((long long int) (1024-K1))
+// the noise is measured on 16 REs per antenna at each SSB and changes slowly: longer average than for the signal
+#define K1_N0 ((long long int)768)
+#define K2_N0 ((long long int)(1024 - K1_N0))
 
 //#define DEBUG_MEAS_RRC
 //#define DEBUG_MEAS_UE
@@ -80,16 +83,11 @@ void nr_ue_measurements(PHY_VARS_NR_UE *ue,
     for (gNB_id = 0; gNB_id < ue->n_connected_gNB; gNB_id++)
       ue->measurements.rx_power_avg[gNB_id] = (int)((K1 * ue->measurements.rx_power_avg[gNB_id] + K2 * ue->measurements.rx_power_tot[gNB_id]) >> 10);
 
-    ue->measurements.n0_power_avg = (int)((K1 * ue->measurements.n0_power_avg + K2 * ue->measurements.n0_power_tot) >> 10);
-
-    LOG_D(PHY, "Noise Power Computation: K1 %lld K2 %lld n0 avg %u n0 tot %u\n", K1, K2, ue->measurements.n0_power_avg, ue->measurements.n0_power_tot);
-
   } else {
 
     for (gNB_id = 0; gNB_id < ue->n_connected_gNB; gNB_id++)
       ue->measurements.rx_power_avg[gNB_id] = ue->measurements.rx_power_tot[gNB_id];
 
-    ue->measurements.n0_power_avg = ue->measurements.n0_power_tot;
     ue->init_averaging = 0;
 
   }
@@ -97,7 +95,6 @@ void nr_ue_measurements(PHY_VARS_NR_UE *ue,
   for (gNB_id = 0; gNB_id < ue->n_connected_gNB; gNB_id++) {
 
     ue->measurements.rx_power_avg_dB[gNB_id] = dB_fixed( ue->measurements.rx_power_avg[gNB_id]);
-    ue->measurements.n0_power_avg_dB = dB_fixed(ue->measurements.n0_power_avg);
     ue->measurements.wideband_cqi_tot[gNB_id] = ue->measurements.rx_power_tot_dB[gNB_id] - ue->measurements.n0_power_tot_dB;
     ue->measurements.wideband_cqi_avg[gNB_id] = ue->measurements.rx_power_avg_dB[gNB_id] - ue->measurements.n0_power_avg_dB;
     ue->measurements.rx_rssi_dBm[gNB_id] =
@@ -127,12 +124,9 @@ uint32_t nr_ue_calculate_ssb_rsrp(const NR_DL_FRAME_PARMS *fp,
   uint64_t rsrp = 0;
 
   for (int aarx = 0; aarx < fp->nb_antennas_rx; aarx++) {
-    const c16_t *rxF_sss = rxdataF[aarx];
-    unsigned int re = CIRCULAR_INC(fp->first_carrier_offset, ssb_start_subcarrier + k_start, fp->ofdm_symbol_size);
-    for (int k = k_start; k < k_end; k++) {
-      rsrp += squaredMod(rxF_sss[re]);
-      re = CIRCULAR_INC(re, 1, fp->ofdm_symbol_size);
-    }
+    const c16_t *rxF_sss = rxdataF[aarx] + ssb_start_subcarrier;
+    for (int k = k_start; k < k_end; k++)
+      rsrp += squaredMod(rxF_sss[k]);
   }
 
   rsrp /= fp->nb_antennas_rx * (k_end - k_start);
@@ -265,9 +259,8 @@ static bool search_neighboring_cell(UE_nr_rxtx_proc_t *proc,
       .ofdm_offset_divisor = frame_parms->ofdm_offset_divisor,
       .nb_antennas_rx = frame_parms->nb_antennas_rx,
       .symbols_per_slot = frame_parms->symbols_per_slot,
-      .first_carrier_offset = frame_parms->first_carrier_offset,
       .N_RB_DL = frame_parms->N_RB_DL,
-      .rxdata_size = frame_parms->samples_per_slot_wCP,
+      .rxdata_size = rxdata_size,
       .rxdata = rxdata,
       .nb_prefix_samples = frame_parms->nb_prefix_samples,
       .nb_prefix_samples0 = frame_parms->nb_prefix_samples0,
@@ -317,17 +310,15 @@ static bool search_neighboring_cell(UE_nr_rxtx_proc_t *proc,
     nr_neighboring_cell->Nid_cell = search_params.sss_res.nid_cell;
     nr_neighboring_cell->is_candidate = true;
     LOG_D(NR_PHY,
-          "Candidate for neighboring cell found: PCI=%d, slot=%d, sss_metric=%d, pss peak pos=%d, pss_peak=%d dB, pss_avg=%d dB\n",
+          "Found neighbor cell PCI=%d (pss peak pos =%d, pss_peak=%d dB, pss_avg=%d dB)\n",
           search_params.sss_res.nid_cell,
-          proc->nr_slot_rx,
-          search_params.sss_res.metric,
           search_params.pss_res.pos,
           search_params.pss_res.peak,
           search_params.pss_res.avg);
 
     // Update search window
     neighboring_cell_info->pss_search_start = search_params.pss_res.pos - 16;
-    neighboring_cell_info->pss_search_length = 32;
+    neighboring_cell_info->pss_search_length = 32 + frame_parms->ofdm_symbol_size;
     neighboring_cell_info->ssb_slot = proc->nr_slot_rx;
   }
 
@@ -385,9 +376,9 @@ static bool validate_known_pci(NR_DL_FRAME_PARMS *frame_parms,
 
   __attribute__((aligned(32))) c16_t rxdataF_tmp[frame_parms->nb_antennas_rx][frame_parms->samples_per_slot_wCP];
   uint8_t sss_symbol = SSS_SYMBOL_NB - PSS_SYMBOL_NB;
-  nr_slot_fep(NULL, frame_parms, 0, 0, rxdataF_tmp, link_type_dl, ssb_time_offset, (c16_t **)rxdata);
-  nr_slot_fep(NULL, frame_parms, 0, sss_symbol, rxdataF_tmp, link_type_dl, ssb_time_offset, (c16_t **)rxdata);
-  /* TODO: Once symbol based PDSCH proc is imeplemented, nr_slot_fep() will use
+  nr_slot_fep(NULL, frame_parms, 0, 0, 0, rxdataF_tmp, link_type_dl, ssb_time_offset, (c16_t **)rxdata);
+  nr_slot_fep(NULL, frame_parms, 0, 0, sss_symbol, rxdataF_tmp, link_type_dl, ssb_time_offset, (c16_t **)rxdata);
+  /* TODO: Once symbol based PDSCH proc is implemented, nr_slot_fep() will use
   the new rxdataF buffer format so the following memcpy can be removed. */
   for (int aarx = 0; aarx < frame_parms->nb_antennas_rx; aarx++) {
     memcpy(rxdataF[0][aarx], &rxdataF_tmp[aarx][0], sizeof(c16_t) * frame_parms->ofdm_symbol_size);
@@ -399,7 +390,6 @@ static bool validate_known_pci(NR_DL_FRAME_PARMS *frame_parms,
   nr_sss_params_t p_sss = (nr_sss_params_t){.nb_antennas_rx = frame_parms->nb_antennas_rx,
                                             .samples_per_slot_wCP = frame_parms->samples_per_slot_wCP,
                                             .ofdm_symbol_size = frame_parms->ofdm_symbol_size,
-                                            .first_carrier_offset = frame_parms->first_carrier_offset,
                                             .ssb_start_subcarrier = frame_parms->ssb_start_subcarrier,
                                             .subcarrier_spacing = frame_parms->subcarrier_spacing,
                                             .exclude_nid_cells = NULL,
@@ -409,21 +399,16 @@ static bool validate_known_pci(NR_DL_FRAME_PARMS *frame_parms,
   if (!res.success) {
     if (neighboring_cell_info->valid_meas)
       neighboring_cell_info->consec_fail++;
-    LOG_D(NR_PHY,
-          "Known PCI validation failed for PCI=%d (metric=%d, slot=%d), consec_fail=%d\n",
-          known_pci,
-          res.metric,
-          slot,
-          neighboring_cell_info->consec_fail);
+    LOG_D(NR_PHY, "Known PCI validation failed for PCI=%d, consec_fail=%d\n", known_pci, neighboring_cell_info->consec_fail);
     return false;
   }
 
-  LOG_D(NR_PHY, "Known PCI validation completed for PCI=%d, metric=%d, slot=%d\n", known_pci, res.metric, slot);
+  LOG_D(NR_PHY, "Known PCI validation completed for PCI=%d\n", known_pci);
   nr_neighboring_cell->is_candidate = false;
   neighboring_cell_info->consec_fail = 0;
   neighboring_cell_info->valid_meas = true;
   neighboring_cell_info->pss_search_start += pss_res.pos - 16;
-  neighboring_cell_info->pss_search_length = 32;
+  neighboring_cell_info->pss_search_length = 32 + frame_parms->ofdm_symbol_size;
   neighboring_cell_info->ssb_slot = slot;
 
   return true;
@@ -537,7 +522,7 @@ static void do_neighboring_cell_measurements(UE_nr_rxtx_proc_t *proc, PHY_VARS_N
 
     neighboring_cell_info_t *neighboring_cell_info = &ue->measurements.neighboring_cell_info[cell_idx];
     if (neighboring_cell_info->pss_search_length == 0) {
-      neighboring_cell_info->pss_search_length = frame_parms->samples_per_slot_wCP;
+      neighboring_cell_info->pss_search_length = frame_parms->samples_per_slot_wCP + frame_parms->ofdm_symbol_size;
       neighboring_cell_info->ssb_slot = -1;
     }
 
@@ -552,7 +537,9 @@ static void do_neighboring_cell_measurements(UE_nr_rxtx_proc_t *proc, PHY_VARS_N
           LOG_D(NR_PHY, "Max consecutive failures reached for PCI=%d, resetting to full search\n", neighbor_cell->Nid_cell);
           send_neighbor_cell_meas(ue, proc, neighbor_cell->Nid_cell, INT_MAX);
         }
-        reset_neighboring_cell_info(neighbor_cell, neighboring_cell_info, frame_parms->samples_per_slot_wCP);
+        reset_neighboring_cell_info(neighbor_cell,
+                                    neighboring_cell_info,
+                                    frame_parms->samples_per_slot_wCP + frame_parms->ofdm_symbol_size);
       }
       continue;
     }
@@ -607,7 +594,7 @@ void nr_ue_rrc_measurements(PHY_VARS_NR_UE *ue,
   const uint8_t k_left = 48;
   const uint8_t k_right = 183;
   const uint8_t k_length = 8;
-  unsigned int ssb_offset = ue->frame_parms.first_carrier_offset + ue->frame_parms.ssb_start_subcarrier;
+  unsigned int ssb_offset = ue->frame_parms.ssb_start_subcarrier;
   double rx_gain = openair0_cfg_g[ue->rf_map.card].rx_gain[0];
   double rx_gain_offset = openair0_cfg_g[ue->rf_map.card].rx_gain_offset[0];
 
@@ -621,7 +608,7 @@ void nr_ue_rrc_measurements(PHY_VARS_NR_UE *ue,
 
     //-ve spectrum from SSS
     for (int k = k_left; k < k_left + k_length; k++) {
-      int re = (ssb_offset + k) % ue->frame_parms.ofdm_symbol_size;
+      int re = ssb_offset + k;
 
       #ifdef DEBUG_MEAS_RRC
       LOG_I(PHY, "In %s -rxF_sss %d %d\n", __FUNCTION__, rxF_sss[re*2], rxF_sss[re*2 + 1]);
@@ -632,7 +619,7 @@ void nr_ue_rrc_measurements(PHY_VARS_NR_UE *ue,
 
     //+ve spectrum from SSS
     for (int k = k_right; k < k_right + k_length; k++) {
-      int re = (ssb_offset + k) % ue->frame_parms.ofdm_symbol_size;
+      int re = ssb_offset + k;
 
       #ifdef DEBUG_MEAS_RRC
       LOG_I(PHY, "In %s +rxF_sss %d %d\n", __FUNCTION__, rxF_sss[re*2], rxF_sss[re*2 + 1]);
@@ -646,6 +633,13 @@ void nr_ue_rrc_measurements(PHY_VARS_NR_UE *ue,
   }
 
   ue->measurements.n0_power_tot_dB = dB_fixed(ue->measurements.n0_power_tot);
+  // average the noise here, at each SSB where it is measured: averaged on PDSCH receptions only, it stayed stale for
+  // the SSB SINR of a UE without DL data
+  if (ue->measurements.n0_power_avg == 0)
+    ue->measurements.n0_power_avg = ue->measurements.n0_power_tot;
+  else
+    ue->measurements.n0_power_avg = (int)((K1_N0 * ue->measurements.n0_power_avg + K2_N0 * ue->measurements.n0_power_tot + 512) >> 10);
+  ue->measurements.n0_power_avg_dB = dB_fixed(ue->measurements.n0_power_avg);
 
   #ifdef DEBUG_MEAS_RRC
   const int psd_awgn = -174;
@@ -681,7 +675,7 @@ int nr_sl_psbch_rsrp_measurements(PHY_VARS_NR_UE *ue,
   SL_NR_UE_PSBCH_t *psbch_rx = &sl_phy_params->psbch;
   uint8_t maxsym = (fp->Ncp) ? SL_NR_NUM_SYMBOLS_SSB_EXT_CP : SL_NR_NUM_SYMBOLS_SSB_NORMAL_CP;
   uint8_t numsym = (fp->Ncp) ? 8 : 10;
-  uint32_t re_offset = fp->first_carrier_offset + fp->ssb_start_subcarrier;
+  uint32_t re_offset = fp->ssb_start_subcarrier;
   uint32_t rsrp = 0, num_re = 0;
 
   LOG_D(PHY, "PSBCH RSRP MEAS: numsym:%d, re_offset:%d\n", numsym, re_offset);
@@ -692,9 +686,7 @@ int nr_sl_psbch_rsrp_measurements(PHY_VARS_NR_UE *ue,
 
     for (int re = 0; re < SL_NR_NUM_PSBCH_RE_IN_ONE_SYMBOL; re++) {
       if (re % 4 == 0) { // DMRS RE
-        uint16_t offset = (re_offset + re) % fp->ofdm_symbol_size;
-
-        rsrp += c16amp2(rxF[offset]);
+        rsrp += c16amp2(rxF[re_offset + re]);
         num_re++;
       }
     }

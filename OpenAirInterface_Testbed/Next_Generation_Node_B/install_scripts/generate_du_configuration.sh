@@ -99,6 +99,16 @@ sed -i "s|^\([[:space:]]*\)nr_cellid\s*=.*|\1nr_cellid = $((11111111 + DU_NUMBER
 sed -i "s|^\([[:space:]]*\)physCellId\s*=.*|\1physCellId = $((DU_NUMBER - 1));|" "$DU_CONF"
 
 sed -i "s|^\([[:space:]]*\)prach_RootSequenceIndex\s*=.*|\1prach_RootSequenceIndex                                     = $DU_NUMBER;|" "$DU_CONF"
+
+# Separate cell PRACH frequency positions
+UL_BANDWIDTH_RBS=$(sed -n 's/^[[:space:]]*ul_carrierBandwidth[[:space:]]*=[[:space:]]*\([0-9]*\);.*/\1/p' "$DU_CONF")
+if ! [[ "$UL_BANDWIDTH_RBS" =~ ^[0-9]+$ ]] || [ "$UL_BANDWIDTH_RBS" -lt 12 ]; then
+    echo "ERROR: DU $DU_NUMBER has insufficient uplink bandwidth for PRACH spacing."
+    exit 1
+fi
+PRACH_FREQUENCY_START=$((12 * ((DU_NUMBER - 1) % (UL_BANDWIDTH_RBS / 12))))
+sed -i "s|^\([[:space:]]*\)prach_msg1_FrequencyStart[[:space:]]*=.*|\1prach_msg1_FrequencyStart = $PRACH_FREQUENCY_START;|" "$DU_CONF"
+
 SSB_BITMAP=$((1 << (DU_NUMBER - 1)))
 sed -i "s|^\([[:space:]]*\)ssb_PositionsInBurst_Bitmap\s*=.*|\1ssb_PositionsInBurst_Bitmap = $SSB_BITMAP;|" "$DU_CONF"
 
@@ -106,17 +116,17 @@ DU_IP_INDEX=$((DU_NUMBER + 99)) # The CU is 127.0.0.100, and DU 1 is 127.0.0.101
 LOCAL_N_ADDRESS="$(python3 install_scripts/fetch_nth_ip.py "127.0.0.0/16" "$DU_IP_INDEX")"
 REMOTE_N_ADDRESS="127.0.0.3"
 
-# Set local_n_address and remote_n_address inside the MACRLCs section
+# Set the F1-U addresses and ports inside the MACRLCs section
 awk -v local_addr="$LOCAL_N_ADDRESS" -v remote_addr="$REMOTE_N_ADDRESS" '
     /^[[:space:]]*MACRLCs[[:space:]]*=[[:space:]]*\(/ { in_m=1; ins=0; tnp_ins=0 }
     in_m && /^[[:space:]]*\)\s*;/ { print; in_m=0; next }
-    in_m && /^[[:space:]]*(local_n_address|remote_n_address)[[:space:]]*=/ { next }
+    in_m && /^[[:space:]]*(local_n_address|remote_n_address|local_n_portd|remote_n_portd)[[:space:]]*=/ { next }
     in_m && /^[[:space:]]*tr_n_preference[[:space:]]*=/ {
     if (tnp_ins) { next }
     match($0, /^[[:space:]]*/); ind=substr($0,1,RLENGTH)
     printf "%str_n_preference             = \"f1\";\n", ind
     if (!ins) {
-        printf "%slocal_n_address             = \"%s\";\n%sremote_n_address            = \"%s\";\n", ind, local_addr, ind, remote_addr
+        printf "%slocal_n_address             = \"%s\";\n%sremote_n_address            = \"%s\";\n%slocal_n_portd               = 2152;\n%sremote_n_portd              = 2152;\n", ind, local_addr, ind, remote_addr, ind, ind
         ins=1
     }
     next
@@ -124,7 +134,7 @@ awk -v local_addr="$LOCAL_N_ADDRESS" -v remote_addr="$REMOTE_N_ADDRESS" '
     in_m && !ins && /^[[:space:]]*num_cc[[:space:]]*=/ {
     print
     match($0, /^[[:space:]]*/); ind=substr($0,1,RLENGTH)
-    printf "%str_n_preference             = \"f1\";\n%slocal_n_address             = \"%s\";\n%sremote_n_address            = \"%s\";\n", ind, ind, local_addr, ind, remote_addr
+    printf "%str_n_preference             = \"f1\";\n%slocal_n_address             = \"%s\";\n%sremote_n_address            = \"%s\";\n%slocal_n_portd               = 2152;\n%sremote_n_portd              = 2152;\n", ind, ind, local_addr, ind, remote_addr, ind, ind
     ins=1
     tnp_ins=1
     next

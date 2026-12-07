@@ -41,38 +41,76 @@ SCRIPT_DIR=$(dirname "$(realpath "$0")")
 PARENT_DIR=$(dirname "$SCRIPT_DIR")
 cd "$PARENT_DIR"
 
-if [ ! -d dep/ric-dep ]; then
-    echo "dep/ric-dep directory not found. Please ensure the repository has been cloned."
+if [ ! -d dep ]; then
+    echo "dep directory not found. Please ensure the repository has been cloned."
     exit 1
 fi
 
-if [ ! -d rappmanager ]; then
-    echo "rappmanager directory not found. Please ensure the repository has been cloned."
-    exit 1
+cd dep
+
+PATCH=$(git diff --unified=2 HEAD -- smo-install/scripts/layer-0/0-setup-charts-museum.sh)
+if [ -n "$PATCH" ]; then
+    printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/dep/smo-install/scripts/layer-0/0-setup-charts-museum.sh.patch"
+fi
+git show "HEAD:smo-install/scripts/layer-0/0-setup-charts-museum.sh" >"$PARENT_DIR/install_patch_files/dep/smo-install/scripts/layer-0/0-setup-charts-museum.sh.previous"
+
+PATCH=$(git diff --unified=2 HEAD -- smo-install/scripts/layer-0/0-setup-helm3.sh)
+if [ -n "$PATCH" ]; then
+    printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/dep/smo-install/scripts/layer-0/0-setup-helm3.sh.patch"
+fi
+git show "HEAD:smo-install/scripts/layer-0/0-setup-helm3.sh" >"$PARENT_DIR/install_patch_files/dep/smo-install/scripts/layer-0/0-setup-helm3.sh.previous"
+
+PATCH=$(git diff --unified=2 HEAD -- smo-install/scripts/layer-1/1-build-all-charts.sh)
+if [ -n "$PATCH" ]; then
+    printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/dep/smo-install/scripts/layer-1/1-build-all-charts.sh.patch"
+fi
+git show "HEAD:smo-install/scripts/layer-1/1-build-all-charts.sh" >"$PARENT_DIR/install_patch_files/dep/smo-install/scripts/layer-1/1-build-all-charts.sh.previous"
+
+PATCH=$(git diff --unified=2 HEAD -- smo-install/scripts/sub-scripts/build-oran.sh)
+if [ -n "$PATCH" ]; then
+    printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/dep/smo-install/scripts/sub-scripts/build-oran.sh.patch"
+fi
+git show "HEAD:smo-install/scripts/sub-scripts/build-oran.sh" >"$PARENT_DIR/install_patch_files/dep/smo-install/scripts/sub-scripts/build-oran.sh.previous"
+
+PATCH=$(git diff --unified=2 HEAD -- smo-install/scripts/sub-scripts/install-nonrtric.sh)
+if [ -n "$PATCH" ]; then
+    printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/dep/smo-install/scripts/sub-scripts/install-nonrtric.sh.patch"
+fi
+git show "HEAD:smo-install/scripts/sub-scripts/install-nonrtric.sh" >"$PARENT_DIR/install_patch_files/dep/smo-install/scripts/sub-scripts/install-nonrtric.sh.previous"
+
+PATCH=$(git diff --unified=2 HEAD -- smo-install/scripts/sub-scripts/install-smo.sh)
+if [ -n "$PATCH" ]; then
+    printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/dep/smo-install/scripts/sub-scripts/install-smo.sh.patch"
+fi
+git show "HEAD:smo-install/scripts/sub-scripts/install-smo.sh" >"$PARENT_DIR/install_patch_files/dep/smo-install/scripts/sub-scripts/install-smo.sh.previous"
+
+PATCH=$(git diff --unified=2 HEAD -- smo-install/scripts/layer-2/2-install-oran.sh)
+if [ -n "$PATCH" ]; then
+    printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/dep/smo-install/scripts/layer-2/2-install-oran.sh.patch"
+fi
+git show "HEAD:smo-install/scripts/layer-2/2-install-oran.sh" >"$PARENT_DIR/install_patch_files/dep/smo-install/scripts/layer-2/2-install-oran.sh.previous"
+
+cd smo-install/onap_oom
+PATCH=$(git diff --unified=2 HEAD -- kubernetes/helm/plugins/deploy/deploy.sh)
+if [ -n "$PATCH" ]; then
+    printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/dep/smo-install/onap_oom/kubernetes/helm/plugins/deploy/deploy.sh.patch"
+fi
+git show "HEAD:kubernetes/helm/plugins/deploy/deploy.sh" >"$PARENT_DIR/install_patch_files/dep/smo-install/onap_oom/kubernetes/helm/plugins/deploy/deploy.sh.previous"
+
+if [ -d "$PARENT_DIR/dep/ric-dep" ]; then
+    cd "$PARENT_DIR/dep/ric-dep"
+    if ! git diff --quiet HEAD -- bin/install_k8s_and_helm.sh; then
+        cp bin/install_k8s_and_helm.sh "$PARENT_DIR/install_patch_files/dep/ric-dep/bin/install_k8s_and_helm.sh"
+    fi
+    git show "HEAD:bin/install_k8s_and_helm.sh" >"$PARENT_DIR/install_patch_files/dep/ric-dep/bin/install_k8s_and_helm.sh.previous"
 fi
 
-# Update ric-dep
-cp dep/ric-dep/bin/install_k8s_and_helm.sh "$PARENT_DIR/install_patch_files/dep/ric-dep/bin/install_k8s_and_helm.sh"
-
-cd dep/ric-dep
-
-git restore bin/install_k8s_and_helm.sh
-cp bin/install_k8s_and_helm.sh "$PARENT_DIR/install_patch_files/dep/ric-dep/bin/install_k8s_and_helm.previous.sh"
-cp bin/install_k8s_and_helm.sh bin/install_k8s_and_helm.previous.sh
-cp "$PARENT_DIR/install_patch_files/dep/ric-dep/bin/install_k8s_and_helm.sh" bin/install_k8s_and_helm.sh
-
-cd "$PARENT_DIR"
-
-# Update rApp Manager
-cp rappmanager/sample-rapp-generator/generate.sh "$PARENT_DIR/install_patch_files/rappmanager/sample-rapp-generator/generate.sh"
-
-cd rappmanager
-
-git restore sample-rapp-generator/generate.sh
-cp sample-rapp-generator/generate.sh "$PARENT_DIR/install_patch_files/rappmanager/sample-rapp-generator/generate.previous.sh"
-cp sample-rapp-generator/generate.sh sample-rapp-generator/generate.previous.sh
-cp "$PARENT_DIR/install_patch_files/rappmanager/sample-rapp-generator/generate.sh" sample-rapp-generator/generate.sh
-
-cd "$PARENT_DIR"
+if [ -d "$PARENT_DIR/rappmanager" ]; then
+    cd "$PARENT_DIR/rappmanager"
+    if ! git diff --quiet HEAD -- sample-rapp-generator/generate.sh; then
+        cp sample-rapp-generator/generate.sh "$PARENT_DIR/install_patch_files/rappmanager/sample-rapp-generator/generate.sh"
+    fi
+    git show "HEAD:sample-rapp-generator/generate.sh" >"$PARENT_DIR/install_patch_files/rappmanager/sample-rapp-generator/generate.sh.previous"
+fi
 
 echo "Successfully updated the Non-RT RIC patch files."

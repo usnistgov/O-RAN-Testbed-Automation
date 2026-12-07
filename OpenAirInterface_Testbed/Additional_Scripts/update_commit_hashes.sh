@@ -30,6 +30,7 @@
 
 # This script updates the commit hash for each repository in the JSON file. It respects the first field in each repository's entry, which is the branch name. If the branch name is "", it fetches the default branch's latest commit hash instead.
 
+# Exit immediately if a command fails
 set -e
 
 # Modifies the needrestart configuration to suppress interactive prompts

@@ -42,6 +42,26 @@ SCRIPT_DIR=$(dirname "$(realpath "$0")")
 PARENT_DIR=$(dirname "$SCRIPT_DIR")
 cd "$PARENT_DIR"
 
+export_influx_patch() (
+    local source=$1 previous=$2 filter=$3
+    local dest="$PARENT_DIR/install_patch_files/xApps/${PWD##*/}"
+    local tmp
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    mkdir -p "$tmp/a/${source%/*}" "$tmp/b/${source%/*}"
+    git show "HEAD:$source" >"$tmp/a/$source"
+    if ! sed -E "$filter" "$source" >"$tmp/b/$source"; then
+        echo "ERROR: Could not remove the InfluxDB token from $source." >&2
+        exit 1
+    fi
+    (cd "$tmp" && git diff --no-index --no-prefix -- "a/$source" "b/$source" >change) || [ "$?" -eq 1 ]
+    cp "$tmp/a/$source" "$previous"
+    cp "$tmp/a/$source" "$dest/$previous"
+    if [ -s "$tmp/change" ]; then
+        cp "$tmp/change" "$dest/$source.patch"
+    fi
+)
+
 if [ ! -d ric-dep ]; then
     echo "ric-dep directory not found. Please ensure the repository has been cloned."
     exit 1
@@ -72,160 +92,218 @@ if [ ! -d xApps/qp ]; then
     exit 1
 fi
 
-# Update ric-dep patch files
-cp ric-dep/bin/install_k8s_and_helm.sh "$PARENT_DIR/install_patch_files/ric-dep/bin/install_k8s_and_helm.sh"
-
 cd ric-dep
 
-git diff depRicKubernetesOperator/internal/controller/getConfigmap.go >"$PARENT_DIR/install_patch_files/ric-dep/depRicKubernetesOperator/internal/controller/getConfigmap.go.patch"
-git diff helm/e2mgr/templates/configmap.yaml >"$PARENT_DIR/install_patch_files/ric-dep/helm/e2mgr/templates/configmap.yaml.patch"
-git diff helm/rtmgr/templates/config.yaml >"$PARENT_DIR/install_patch_files/ric-dep/helm/rtmgr/templates/config.yaml.patch"
-git diff helm/rtmgr/templates/deployment.yaml >"$PARENT_DIR/install_patch_files/ric-dep/helm/rtmgr/templates/deployment.yaml.patch"
-git diff new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.yaml >"$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.yaml.patch"
-git diff new-installer/helm/charts/nearrtric/rtmgr/templates/config.yaml >"$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/config.yaml.patch"
-git diff new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.yaml >"$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.yaml.patch"
+if ! git diff --quiet HEAD -- bin/install_k8s_and_helm.sh; then
+    cp bin/install_k8s_and_helm.sh "$PARENT_DIR/install_patch_files/ric-dep/bin/install_k8s_and_helm.sh"
+fi
+git show "HEAD:bin/install_k8s_and_helm.sh" >"$PARENT_DIR/install_patch_files/ric-dep/bin/install_k8s_and_helm.sh.previous"
 
-git restore bin/install_k8s_and_helm.sh
-cp bin/install_k8s_and_helm.sh "$PARENT_DIR/install_patch_files/ric-dep/bin/install_k8s_and_helm.previous.sh"
-cp bin/install_k8s_and_helm.sh bin/install_k8s_and_helm.previous.sh
-cp "$PARENT_DIR/install_patch_files/ric-dep/bin/install_k8s_and_helm.sh" bin/install_k8s_and_helm.sh
+PATCH=$(git diff --unified=2 HEAD -- bin/install_common_templates_to_helm.sh)
+if [ -n "$PATCH" ]; then
+    printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/ric-dep/bin/install_common_templates_to_helm.sh.patch"
+fi
+git show "HEAD:bin/install_common_templates_to_helm.sh" >"$PARENT_DIR/install_patch_files/ric-dep/bin/install_common_templates_to_helm.sh.previous"
 
-git restore depRicKubernetesOperator/internal/controller/getConfigmap.go
-cp depRicKubernetesOperator/internal/controller/getConfigmap.go "$PARENT_DIR/install_patch_files/ric-dep/depRicKubernetesOperator/internal/controller/getConfigmap.previous.go"
-cp depRicKubernetesOperator/internal/controller/getConfigmap.go depRicKubernetesOperator/internal/controller/getConfigmap.previous.go
-git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/depRicKubernetesOperator/internal/controller/getConfigmap.go.patch"
+PATCH=$(git diff --unified=2 HEAD -- depRicKubernetesOperator/internal/controller/getConfigmap.go)
+if [ -n "$PATCH" ]; then
+    printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/ric-dep/depRicKubernetesOperator/internal/controller/getConfigmap.go.patch"
+fi
+git show "HEAD:depRicKubernetesOperator/internal/controller/getConfigmap.go" >"$PARENT_DIR/install_patch_files/ric-dep/depRicKubernetesOperator/internal/controller/getConfigmap.previous.go"
 
-git restore helm/e2mgr/templates/configmap.yaml
-cp helm/e2mgr/templates/configmap.yaml "$PARENT_DIR/install_patch_files/ric-dep/helm/e2mgr/templates/configmap.previous.yaml"
-cp helm/e2mgr/templates/configmap.yaml helm/e2mgr/templates/configmap.previous.yaml
-git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/helm/e2mgr/templates/configmap.yaml.patch"
+PATCH=$(git diff --unified=2 HEAD -- helm/e2mgr/templates/configmap.yaml)
+if [ -n "$PATCH" ]; then
+    printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/ric-dep/helm/e2mgr/templates/configmap.yaml.patch"
+fi
+git show "HEAD:helm/e2mgr/templates/configmap.yaml" >"$PARENT_DIR/install_patch_files/ric-dep/helm/e2mgr/templates/configmap.previous.yaml"
 
-git restore helm/rtmgr/templates/config.yaml
-cp helm/rtmgr/templates/config.yaml "$PARENT_DIR/install_patch_files/ric-dep/helm/rtmgr/templates/config.previous.yaml"
-cp helm/rtmgr/templates/config.yaml helm/rtmgr/templates/config.previous.yaml
-git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/helm/rtmgr/templates/config.yaml.patch"
+PATCH=$(git diff --unified=2 HEAD -- new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.yaml)
+if [ -n "$PATCH" ]; then
+    printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.yaml.patch"
+fi
+git show "HEAD:new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.yaml" >"$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.previous.yaml"
 
-git restore helm/rtmgr/templates/deployment.yaml
-cp helm/rtmgr/templates/deployment.yaml "$PARENT_DIR/install_patch_files/ric-dep/helm/rtmgr/templates/deployment.previous.yaml"
-cp helm/rtmgr/templates/deployment.yaml helm/rtmgr/templates/deployment.previous.yaml
-git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/helm/rtmgr/templates/deployment.yaml.patch"
+PATCH=$(git diff --unified=2 HEAD -- helm/e2term/templates/configmap.yaml new-installer/helm/charts/nearrtric/e2term/templates/configmap.yaml)
+if [ -n "$PATCH" ]; then
+    printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/ric-dep/e2_bootstrap.patch"
+fi
 
-git restore new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.yaml
-cp new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.yaml "$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.previous.yaml"
-cp new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.yaml new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.previous.yaml
-git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/e2mgr/templates/configmap.yaml.patch"
+PATCH=$(git diff --unified=2 HEAD -- helm/rtmgr/templates/config.yaml)
+if [ -n "$PATCH" ]; then
+    printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/ric-dep/helm/rtmgr/templates/config.yaml.patch"
+fi
+git show "HEAD:helm/rtmgr/templates/config.yaml" >"$PARENT_DIR/install_patch_files/ric-dep/helm/rtmgr/templates/config.previous.yaml"
 
-git restore new-installer/helm/charts/nearrtric/rtmgr/templates/config.yaml
-cp new-installer/helm/charts/nearrtric/rtmgr/templates/config.yaml "$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/config.previous.yaml"
-cp new-installer/helm/charts/nearrtric/rtmgr/templates/config.yaml new-installer/helm/charts/nearrtric/rtmgr/templates/config.previous.yaml
-git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/config.yaml.patch"
+PATCH=$(git diff --unified=2 HEAD -- helm/rtmgr/templates/deployment.yaml)
+if [ -n "$PATCH" ]; then
+    printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/ric-dep/helm/rtmgr/templates/deployment.yaml.patch"
+fi
+git show "HEAD:helm/rtmgr/templates/deployment.yaml" >"$PARENT_DIR/install_patch_files/ric-dep/helm/rtmgr/templates/deployment.previous.yaml"
 
-git restore new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.yaml
-cp new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.yaml "$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.previous.yaml"
-cp new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.yaml new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.previous.yaml
-git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.yaml.patch"
+PATCH=$(git diff --unified=2 HEAD -- new-installer/helm/charts/nearrtric/rtmgr/templates/config.yaml)
+if [ -n "$PATCH" ]; then
+    printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/config.yaml.patch"
+fi
+git show "HEAD:new-installer/helm/charts/nearrtric/rtmgr/templates/config.yaml" >"$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/config.previous.yaml"
+
+PATCH=$(git diff --unified=2 HEAD -- new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.yaml)
+if [ -n "$PATCH" ]; then
+    printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.yaml.patch"
+fi
+git show "HEAD:new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.yaml" >"$PARENT_DIR/install_patch_files/ric-dep/new-installer/helm/charts/nearrtric/rtmgr/templates/deployment.previous.yaml"
+
+cd "$PARENT_DIR/e2-interface"
+
+PATCH=$(git diff --unified=2 HEAD -- e2sim/Dockerfile_kpm)
+if [ -n "$PATCH" ]; then
+    printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/e2-interface/e2sim/Dockerfile_kpm.patch"
+fi
+git show "HEAD:e2sim/Dockerfile_kpm" >"$PARENT_DIR/install_patch_files/e2-interface/e2sim/Dockerfile_kpm.previous"
+
+if ! git diff --quiet HEAD -- e2sim/src/messagerouting/e2ap_message_handler.cpp; then
+    cp e2sim/src/messagerouting/e2ap_message_handler.cpp "$PARENT_DIR/install_patch_files/e2-interface/e2sim/src/messagerouting/e2ap_message_handler.cpp"
+fi
+git show "HEAD:e2sim/src/messagerouting/e2ap_message_handler.cpp" >"$PARENT_DIR/install_patch_files/e2-interface/e2sim/src/messagerouting/e2ap_message_handler.previous.cpp"
+
+if ! git diff --quiet HEAD -- e2sim/e2sm_examples/kpm_e2sm/reports.json; then
+    cp e2sim/e2sm_examples/kpm_e2sm/reports.json "$PARENT_DIR/install_patch_files/e2-interface/e2sim/e2sm_examples/kpm_e2sm/reports.json"
+fi
+git show "HEAD:e2sim/e2sm_examples/kpm_e2sm/reports.json" >"$PARENT_DIR/install_patch_files/e2-interface/e2sim/e2sm_examples/kpm_e2sm/reports.previous.json"
+
+if ! git diff --quiet HEAD -- e2sim/e2sm_examples/kpm_e2sm/src/kpm/encode_kpm.cpp; then
+    cp e2sim/e2sm_examples/kpm_e2sm/src/kpm/encode_kpm.cpp "$PARENT_DIR/install_patch_files/e2-interface/e2sim/e2sm_examples/kpm_e2sm/src/kpm/encode_kpm.cpp"
+fi
+git show "HEAD:e2sim/e2sm_examples/kpm_e2sm/src/kpm/encode_kpm.cpp" >"$PARENT_DIR/install_patch_files/e2-interface/e2sim/e2sm_examples/kpm_e2sm/src/kpm/encode_kpm.previous.cpp"
+
+if ! git diff --quiet HEAD -- e2sim/e2sm_examples/kpm_e2sm/src/kpm/kpm_callbacks.cpp; then
+    cp e2sim/e2sm_examples/kpm_e2sm/src/kpm/kpm_callbacks.cpp "$PARENT_DIR/install_patch_files/e2-interface/e2sim/e2sm_examples/kpm_e2sm/src/kpm/kpm_callbacks.cpp"
+fi
+git show "HEAD:e2sim/e2sm_examples/kpm_e2sm/src/kpm/kpm_callbacks.cpp" >"$PARENT_DIR/install_patch_files/e2-interface/e2sim/e2sm_examples/kpm_e2sm/src/kpm/kpm_callbacks.previous.cpp"
 
 cd "$PARENT_DIR"
 
-# Update e2-interface
-cp e2-interface/e2sim/src/messagerouting/e2ap_message_handler.cpp "$PARENT_DIR/install_patch_files/e2-interface/e2sim/src/messagerouting/e2ap_message_handler.cpp"
-cp e2-interface/e2sim/e2sm_examples/kpm_e2sm/reports.json "$PARENT_DIR/install_patch_files/e2-interface/e2sim/e2sm_examples/kpm_e2sm/reports.json"
-cp e2-interface/e2sim/e2sm_examples/kpm_e2sm/src/kpm/encode_kpm.cpp "$PARENT_DIR/install_patch_files/e2-interface/e2sim/e2sm_examples/kpm_e2sm/src/kpm/encode_kpm.cpp"
-cp e2-interface/e2sim/e2sm_examples/kpm_e2sm/src/kpm/kpm_callbacks.cpp "$PARENT_DIR/install_patch_files/e2-interface/e2sim/e2sm_examples/kpm_e2sm/src/kpm/kpm_callbacks.cpp"
+if [ -d appmgr ] && ! git -C appmgr diff --quiet -- xapp_orchestrater/dev/xapp_onboarder/xapp_onboarder/helm_controller/xApp_builder.py; then
+    git -C appmgr diff -- xapp_orchestrater/dev/xapp_onboarder/xapp_onboarder/helm_controller/xApp_builder.py >"$PARENT_DIR/install_patch_files/appmgr/helm_install.patch"
+fi
 
-cd e2-interface
+if [ -d xApps/hw-python ] && ! git -C xApps/hw-python diff --quiet -- src/manager/SdlManager.py src/manager/SubscriptionManager.py; then
+    git -C xApps/hw-python diff -- src/manager/SdlManager.py src/manager/SubscriptionManager.py >"$PARENT_DIR/install_patch_files/xApps/hw-python/node_inventory.patch"
+fi
 
-git restore e2sim/src/messagerouting/e2ap_message_handler.cpp
-cp e2sim/src/messagerouting/e2ap_message_handler.cpp "$PARENT_DIR/install_patch_files/e2-interface/e2sim/src/messagerouting/e2ap_message_handler.previous.cpp"
-cp "$PARENT_DIR/install_patch_files/e2-interface/e2sim/src/messagerouting/e2ap_message_handler.cpp" e2sim/src/messagerouting/e2ap_message_handler.cpp
+# Maintain the ARM64 Rust replacement directly in install_patch_files/xApps/hw-rust/ci/Dockerfile.arm64
+if [ -d xApps/hw-rust ]; then
+    cd xApps/hw-rust
+    PATCH=$(git diff --unified=2 HEAD -- ci/Dockerfile)
+    if [ -n "$PATCH" ]; then
+        printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/xApps/hw-rust/ci/Dockerfile.patch"
+    fi
+    git show "HEAD:ci/Dockerfile" >"$PARENT_DIR/install_patch_files/xApps/hw-rust/ci/Dockerfile.previous"
+    cd "$PARENT_DIR"
+fi
 
-git restore e2sim/e2sm_examples/kpm_e2sm/reports.json
-cp e2sim/e2sm_examples/kpm_e2sm/reports.json "$PARENT_DIR/install_patch_files/e2-interface/e2sim/e2sm_examples/kpm_e2sm/reports.previous.json"
-cp "$PARENT_DIR/install_patch_files/e2-interface/e2sim/e2sm_examples/kpm_e2sm/reports.json" e2sim/e2sm_examples/kpm_e2sm/reports.json
+if [ -d xApps/hw-go ]; then
+    cd xApps/hw-go
+    # Maintain Dockerfile.patch directly because the installer changes the RMR version
+    git show HEAD:Dockerfile >"$PARENT_DIR/install_patch_files/xApps/hw-go/Dockerfile.previous"
+    cd "$PARENT_DIR"
+fi
 
-git restore e2sim/e2sm_examples/kpm_e2sm/src/kpm/encode_kpm.cpp
-cp e2sim/e2sm_examples/kpm_e2sm/src/kpm/encode_kpm.cpp "$PARENT_DIR/install_patch_files/e2-interface/e2sim/e2sm_examples/kpm_e2sm/src/kpm/encode_kpm.previous.cpp"
-cp "$PARENT_DIR/install_patch_files/e2-interface/e2sim/e2sm_examples/kpm_e2sm/src/kpm/encode_kpm.cpp" e2sim/e2sm_examples/kpm_e2sm/src/kpm/encode_kpm.cpp
-
-git restore e2sim/e2sm_examples/kpm_e2sm/src/kpm/kpm_callbacks.cpp
-cp e2sim/e2sm_examples/kpm_e2sm/src/kpm/kpm_callbacks.cpp "$PARENT_DIR/install_patch_files/e2-interface/e2sim/e2sm_examples/kpm_e2sm/src/kpm/kpm_callbacks.previous.cpp"
-cp "$PARENT_DIR/install_patch_files/e2-interface/e2sim/e2sm_examples/kpm_e2sm/src/kpm/kpm_callbacks.cpp" e2sim/e2sm_examples/kpm_e2sm/src/kpm/kpm_callbacks.cpp
-
-cd "$PARENT_DIR"
+if [ -d xApps/rc ]; then
+    cd xApps/rc
+    PATCH=$(git diff --unified=2 HEAD -- Dockerfile)
+    if [ -n "$PATCH" ]; then
+        printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/xApps/rc/Dockerfile.patch"
+    fi
+    git show "HEAD:Dockerfile" >"$PARENT_DIR/install_patch_files/xApps/rc/Dockerfile.previous"
+    cd "$PARENT_DIR"
+fi
 
 # Update KPI Monitor xApp patch files
 cd xApps/kpimon-go
 
-git diff e2sm/asn1/kpm2_0.asn >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/asn1/kpm2_0.asn.patch"
-git diff --no-index -- /dev/null e2sm/headers/LogicalOR.h >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/headers/LogicalOR.h.patch" || [ "$?" -eq 1 ]
-git diff --no-index -- /dev/null e2sm/headers/MatchingCondItem-Choice.h >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/headers/MatchingCondItem-Choice.h.patch" || [ "$?" -eq 1 ]
-git diff e2sm/headers/MatchingCondItem.h >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/headers/MatchingCondItem.h.patch"
-git diff --no-index -- /dev/null e2sm/lib/LogicalOR.c >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/lib/LogicalOR.c.patch" || [ "$?" -eq 1 ]
-git diff --no-index -- /dev/null e2sm/lib/MatchingCondItem-Choice.c >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/lib/MatchingCondItem-Choice.c.patch" || [ "$?" -eq 1 ]
-git diff e2sm/lib/MatchingCondItem.c >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/lib/MatchingCondItem.c.patch"
-git diff e2sm/wrapper.c >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/wrapper.c.patch"
-git diff control/control.go >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/control/control.go.patch"
+# Maintain Dockerfile.patch and Dockerfile.runtime.patch directly
+git show HEAD:Dockerfile >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/Dockerfile.previous"
 
-git restore e2sm/asn1/kpm2_0.asn
-cp e2sm/asn1/kpm2_0.asn "$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/asn1/kpm2_0.previous.asn"
-cp e2sm/asn1/kpm2_0.asn e2sm/asn1/kpm2_0.previous.asn
-git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/asn1/kpm2_0.asn.patch"
+PATCH=$(git diff --unified=2 HEAD -- e2sm/asn1/kpm2_0.asn)
+if [ -n "$PATCH" ]; then
+    printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/asn1/kpm2_0.asn.patch"
+fi
+git show HEAD:e2sm/asn1/kpm2_0.asn >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/asn1/kpm2_0.previous.asn"
 
-git restore e2sm/headers/MatchingCondItem.h
-cp e2sm/headers/MatchingCondItem.h "$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/headers/MatchingCondItem.previous.h"
-cp e2sm/headers/MatchingCondItem.h e2sm/headers/MatchingCondItem.previous.h
-git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/headers/MatchingCondItem.h.patch"
+if [ -f e2sm/headers/LogicalOR.h ]; then
+    git diff --no-index -- /dev/null e2sm/headers/LogicalOR.h >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/headers/LogicalOR.h.patch" || [ "$?" -eq 1 ]
+fi
 
-git restore e2sm/lib/MatchingCondItem.c
-cp e2sm/lib/MatchingCondItem.c "$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/lib/MatchingCondItem.previous.c"
-cp e2sm/lib/MatchingCondItem.c e2sm/lib/MatchingCondItem.previous.c
-git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/lib/MatchingCondItem.c.patch"
+if [ -f e2sm/headers/MatchingCondItem-Choice.h ]; then
+    git diff --no-index -- /dev/null e2sm/headers/MatchingCondItem-Choice.h >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/headers/MatchingCondItem-Choice.h.patch" || [ "$?" -eq 1 ]
+fi
 
-git restore e2sm/wrapper.c
-cp e2sm/wrapper.c "$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/wrapper.previous.c"
-cp e2sm/wrapper.c e2sm/wrapper.previous.c
-git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/wrapper.c.patch"
+PATCH=$(git diff --unified=2 HEAD -- e2sm/headers/MatchingCondItem.h)
+if [ -n "$PATCH" ]; then
+    printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/headers/MatchingCondItem.h.patch"
+fi
+git show HEAD:e2sm/headers/MatchingCondItem.h >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/headers/MatchingCondItem.previous.h"
 
-git restore control/control.go
-cp control/control.go "$PARENT_DIR/install_patch_files/xApps/kpimon-go/control/control.go.previous"
-cp control/control.go control/control.go.previous
-git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/kpimon-go/control/control.go.patch"
+if [ -f e2sm/lib/LogicalOR.c ]; then
+    git diff --no-index -- /dev/null e2sm/lib/LogicalOR.c >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/lib/LogicalOR.c.patch" || [ "$?" -eq 1 ]
+fi
+
+if [ -f e2sm/lib/MatchingCondItem-Choice.c ]; then
+    git diff --no-index -- /dev/null e2sm/lib/MatchingCondItem-Choice.c >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/lib/MatchingCondItem-Choice.c.patch" || [ "$?" -eq 1 ]
+fi
+
+PATCH=$(git diff --unified=2 HEAD -- e2sm/lib/MatchingCondItem.c)
+if [ -n "$PATCH" ]; then
+    printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/lib/MatchingCondItem.c.patch"
+fi
+git show HEAD:e2sm/lib/MatchingCondItem.c >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/lib/MatchingCondItem.previous.c"
+
+PATCH=$(git diff --unified=2 HEAD -- e2sm/wrapper.c)
+if [ -n "$PATCH" ]; then
+    printf '%s\n' "$PATCH" | sed 's/^ $//' >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/wrapper.c.patch"
+fi
+git show HEAD:e2sm/wrapper.c >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/e2sm/wrapper.previous.c"
+
+# Maintain control/control.go.patch directly with empty InfluxDB token
+git show HEAD:control/control.go >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/control/control.previous.go"
 
 cd "$PARENT_DIR"
 
 # Update Anomaly Detection xApp patch files
 cd xApps/ad
 
-if ! git diff --quiet setup.py; then
-    git diff setup.py >"$PARENT_DIR/install_patch_files/xApps/ad/setup.py.patch"
-    git restore setup.py
-    cp setup.py "$PARENT_DIR/install_patch_files/xApps/ad/setup.previous.py"
-    cp setup.py setup.previous.py
-    git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/ad/setup.py.patch"
+if ! git diff --quiet -- src/ad_train.py; then
+    git diff -- src/ad_train.py >"$PARENT_DIR/install_patch_files/xApps/ad/src/ad_train.py.patch"
+fi
+
+if ! git diff --quiet -- src/ad_model.py; then
+    git diff -- src/ad_model.py >"$PARENT_DIR/install_patch_files/xApps/ad/src/ad_model.py.patch"
+fi
+
+if ! git diff --quiet -- Dockerfile; then
+    git diff -- Dockerfile >"$PARENT_DIR/install_patch_files/xApps/ad/Dockerfile.patch"
+fi
+
+if ! git diff --quiet HEAD -- setup.py; then
+    git diff HEAD -- setup.py >"$PARENT_DIR/install_patch_files/xApps/ad/setup.py.patch"
+    git show "HEAD:setup.py" >"$PARENT_DIR/install_patch_files/xApps/ad/setup.previous.py"
+    cp "$PARENT_DIR/install_patch_files/xApps/ad/setup.previous.py" setup.previous.py
 fi
 
 if ! git diff --quiet src/ad_config.ini; then
-    git diff src/ad_config.ini >"$PARENT_DIR/install_patch_files/xApps/ad/src/ad_config.ini.patch"
-    git restore src/ad_config.ini
-    cp src/ad_config.ini "$PARENT_DIR/install_patch_files/xApps/ad/src/ad_config.previous.ini"
-    cp src/ad_config.ini src/ad_config.previous.ini
-    git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/ad/src/ad_config.ini.patch"
+    export_influx_patch src/ad_config.ini src/ad_config.previous.ini 's/^([[:space:]]*token[[:space:]]*=).*/\1/'
 fi
 
-if ! git diff --quiet src/database.py; then
-    git diff src/database.py >"$PARENT_DIR/install_patch_files/xApps/ad/src/database.py.patch"
-    git restore src/database.py
-    cp src/database.py "$PARENT_DIR/install_patch_files/xApps/ad/src/database.previous.py"
-    cp src/database.py src/database.previous.py
-    git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/ad/src/database.py.patch"
+if ! git diff --quiet HEAD -- src/database.py; then
+    git diff HEAD -- src/database.py >"$PARENT_DIR/install_patch_files/xApps/ad/src/database.py.patch"
+    git show "HEAD:src/database.py" >"$PARENT_DIR/install_patch_files/xApps/ad/src/database.previous.py"
+    cp "$PARENT_DIR/install_patch_files/xApps/ad/src/database.previous.py" src/database.previous.py
 fi
 
-if ! git diff --quiet src/insert.py; then
-    git diff src/insert.py >"$PARENT_DIR/install_patch_files/xApps/ad/src/insert.py.patch"
-    git restore src/insert.py
-    cp src/insert.py "$PARENT_DIR/install_patch_files/xApps/ad/src/insert.previous.py"
-    cp src/insert.py src/insert.previous.py
-    git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/ad/src/insert.py.patch"
+if ! git diff --quiet HEAD -- src/insert.py; then
+    git diff HEAD -- src/insert.py >"$PARENT_DIR/install_patch_files/xApps/ad/src/insert.py.patch"
+    git show "HEAD:src/insert.py" >"$PARENT_DIR/install_patch_files/xApps/ad/src/insert.previous.py"
+    cp "$PARENT_DIR/install_patch_files/xApps/ad/src/insert.previous.py" src/insert.previous.py
 fi
 
 cd "$PARENT_DIR"
@@ -234,19 +312,13 @@ cd "$PARENT_DIR"
 cd xApps/ad-cell
 
 if ! git diff --quiet src/configuration/config.ini; then
-    git diff src/configuration/config.ini >"$PARENT_DIR/install_patch_files/xApps/ad-cell/src/configuration/config.ini.patch"
-    git restore src/configuration/config.ini
-    cp src/configuration/config.ini "$PARENT_DIR/install_patch_files/xApps/ad-cell/src/configuration/config.previous.ini"
-    cp src/configuration/config.ini src/configuration/config.previous.ini
-    git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/ad-cell/src/configuration/config.ini.patch"
+    export_influx_patch src/configuration/config.ini src/configuration/config.previous.ini 's/^([[:space:]]*INFLUX_TOKEN[[:space:]]*=).*/\1/'
 fi
 
-if ! git diff --quiet src/manager/InfluxDBManager.py; then
-    git diff src/manager/InfluxDBManager.py >"$PARENT_DIR/install_patch_files/xApps/ad-cell/src/manager/InfluxDBManager.py.patch"
-    git restore src/manager/InfluxDBManager.py
-    cp src/manager/InfluxDBManager.py "$PARENT_DIR/install_patch_files/xApps/ad-cell/src/manager/InfluxDBManager.previous.py"
-    cp src/manager/InfluxDBManager.py src/manager/InfluxDBManager.previous.py
-    git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/ad-cell/src/manager/InfluxDBManager.py.patch"
+if ! git diff --quiet HEAD -- src/manager/InfluxDBManager.py; then
+    git diff HEAD -- src/manager/InfluxDBManager.py >"$PARENT_DIR/install_patch_files/xApps/ad-cell/src/manager/InfluxDBManager.py.patch"
+    git show "HEAD:src/manager/InfluxDBManager.py" >"$PARENT_DIR/install_patch_files/xApps/ad-cell/src/manager/InfluxDBManager.previous.py"
+    cp "$PARENT_DIR/install_patch_files/xApps/ad-cell/src/manager/InfluxDBManager.previous.py" src/manager/InfluxDBManager.previous.py
 fi
 
 cd "$PARENT_DIR"
@@ -254,36 +326,30 @@ cd "$PARENT_DIR"
 # Update QoE Predictor xApp patch files
 cd xApps/qp
 
-if ! git diff --quiet insert.py; then
-    git diff insert.py >"$PARENT_DIR/install_patch_files/xApps/qp/insert.py.patch"
-    git restore insert.py
-    cp insert.py "$PARENT_DIR/install_patch_files/xApps/qp/insert.previous.py"
-    cp insert.py insert.previous.py
-    git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/qp/insert.py.patch"
+if ! git diff --quiet -- Dockerfile; then
+    git diff -- Dockerfile >"$PARENT_DIR/install_patch_files/xApps/qp/Dockerfile.patch"
 fi
 
-if ! git diff --quiet setup.py; then
-    git diff setup.py >"$PARENT_DIR/install_patch_files/xApps/qp/setup.py.patch"
-    git restore setup.py
-    cp setup.py "$PARENT_DIR/install_patch_files/xApps/qp/setup.previous.py"
-    cp setup.py setup.previous.py
-    git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/qp/setup.py.patch"
+if ! git diff --quiet HEAD -- insert.py; then
+    git diff HEAD -- insert.py >"$PARENT_DIR/install_patch_files/xApps/qp/insert.py.patch"
+    git show "HEAD:insert.py" >"$PARENT_DIR/install_patch_files/xApps/qp/insert.previous.py"
+    cp "$PARENT_DIR/install_patch_files/xApps/qp/insert.previous.py" insert.previous.py
 fi
 
-if ! git diff --quiet src/database.py; then
-    git diff src/database.py >"$PARENT_DIR/install_patch_files/xApps/qp/src/database.py.patch"
-    git restore src/database.py
-    cp src/database.py "$PARENT_DIR/install_patch_files/xApps/qp/src/database.previous.py"
-    cp src/database.py src/database.previous.py
-    git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/qp/src/database.py.patch"
+if ! git diff --quiet HEAD -- setup.py; then
+    git diff HEAD -- setup.py >"$PARENT_DIR/install_patch_files/xApps/qp/setup.py.patch"
+    git show "HEAD:setup.py" >"$PARENT_DIR/install_patch_files/xApps/qp/setup.previous.py"
+    cp "$PARENT_DIR/install_patch_files/xApps/qp/setup.previous.py" setup.previous.py
+fi
+
+if ! git diff --quiet HEAD -- src/database.py; then
+    git diff HEAD -- src/database.py >"$PARENT_DIR/install_patch_files/xApps/qp/src/database.py.patch"
+    git show "HEAD:src/database.py" >"$PARENT_DIR/install_patch_files/xApps/qp/src/database.previous.py"
+    cp "$PARENT_DIR/install_patch_files/xApps/qp/src/database.previous.py" src/database.previous.py
 fi
 
 if ! git diff --quiet src/qp_config.ini; then
-    git diff src/qp_config.ini >"$PARENT_DIR/install_patch_files/xApps/qp/src/qp_config.ini.patch"
-    git restore src/qp_config.ini
-    cp src/qp_config.ini "$PARENT_DIR/install_patch_files/xApps/qp/src/qp_config.previous.ini"
-    cp src/qp_config.ini src/qp_config.previous.ini
-    git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/qp/src/qp_config.ini.patch"
+    export_influx_patch src/qp_config.ini src/qp_config.previous.ini 's/^([[:space:]]*token[[:space:]]*=).*/\1/'
 fi
 
 cd "$PARENT_DIR"

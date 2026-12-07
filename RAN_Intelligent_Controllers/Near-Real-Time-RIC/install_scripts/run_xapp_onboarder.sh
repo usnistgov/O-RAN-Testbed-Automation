@@ -37,7 +37,11 @@ SCRIPT_DIR=$(dirname "$(realpath "$0")")
 cd "$(dirname "$SCRIPT_DIR")"
 
 # Ensure you're in the correct directory
-cd appmgr/xapp_orchestrater/dev/xapp_onboarder
+cd appmgr
+if ! git apply --reverse --check "$SCRIPT_DIR/../install_patch_files/appmgr/helm_install.patch" 2>/dev/null; then
+    git apply --verbose "$SCRIPT_DIR/../install_patch_files/appmgr/helm_install.patch"
+fi
+cd xapp_orchestrater/dev/xapp_onboarder
 
 # Install prerequisites
 APTVARS="NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive"
@@ -56,6 +60,10 @@ if [ "$CHART_REPO_URL" != "http://0.0.0.0:8090" ]; then
     export CHART_REPO_URL="http://0.0.0.0:8090"
 fi
 if [[ $(sudo -E dms_cli health 2>/dev/null) == "True" ]]; then
+    MODULE=xapp_onboarder/helm_controller/xApp_builder.py
+    if [ -x venv/bin/python ] && ! cmp -s "$MODULE" "$(venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/$MODULE"; then
+        venv/bin/pip install --no-build-isolation --no-deps --force-reinstall .
+    fi
     echo "Health check was successful."
     exit 0
 else
@@ -98,7 +106,7 @@ pip cache purge
 
 echo "Updating requirements.txt before xapp_onboarder installation..."
 if [ ! -f requirements.previous.txt ]; then
-    mv requirements.txt requirements.previous.txt
+    git show HEAD:./requirements.txt >requirements.previous.txt
 else
     rm -rf requirements.txt
 fi

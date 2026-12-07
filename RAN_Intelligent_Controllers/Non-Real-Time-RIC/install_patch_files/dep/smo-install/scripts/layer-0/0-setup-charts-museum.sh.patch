@@ -1,0 +1,99 @@
+diff --git a/smo-install/scripts/layer-0/0-setup-charts-museum.sh b/smo-install/scripts/layer-0/0-setup-charts-museum.sh
+index 5689693..7f873b9 100755
+--- a/smo-install/scripts/layer-0/0-setup-charts-museum.sh
++++ b/smo-install/scripts/layer-0/0-setup-charts-museum.sh
+@@ -24,12 +24,86 @@
+ ###
+
+-SCRIPT=$(readlink -f "$0")
+-SCRIPT_PATH=$(dirname "$SCRIPT")
+-cd $SCRIPT_PATH
++set -e
+
+-cd /tmp
+-wget https://get.helm.sh/chartmuseum-v0.13.1-linux-amd64.tar.gz
+-tar xvfz chartmuseum-v0.13.1-linux-amd64.tar.gz
+-sudo mv /tmp/linux-amd64/chartmuseum /usr/local/bin/chartmuseum
++case "$(uname -m)" in
++x86_64) ARCH=amd64 ;;
++aarch64 | arm64) ARCH=arm64 ;;
++*)
++    echo "Unsupported architecture: $(uname -m)" >&2
++    exit 1
++    ;;
++esac
+
+-chartmuseum --port=18080 --storage="local" --storage-local-rootdir=$SCRIPT_PATH"/../../../chartstorage" &
++SCRIPT_DIR=$(dirname "$(realpath "$0")")
++STORAGE_DIR=$(realpath -m "$SCRIPT_DIR/../../../chartstorage")
++CHARTMUSEUM_BIN=$(realpath -m "$SCRIPT_DIR/../../../.chartmuseum/chartmuseum")
++LOG_FILE=/tmp/nonrtric-chartmuseum.log
++
++LISTENERS=$(ss -H -ltnp 'sport = :18080')
++if [ -n "$LISTENERS" ]; then
++    MANAGED=false
++    if [[ "$LISTENERS" =~ pid=([0-9]+), ]]; then
++        PID=${BASH_REMATCH[1]}
++        EXECUTABLE=$(readlink "/proc/$PID/exe" || true)
++        EXECUTABLE=${EXECUTABLE% (deleted)}
++        if [[ "$EXECUTABLE" == "$CHARTMUSEUM_BIN" || "$EXECUTABLE" == /usr/local/bin/chartmuseum ]] && ! grep -vFq "pid=$PID," <<<"$LISTENERS"; then
++            while IFS= read -r -d '' ARG; do
++                if [[ "$ARG" == --storage-local-rootdir=* ]] &&
++                    [ "$(realpath -m "${ARG#*=}")" = "$STORAGE_DIR" ]; then
++                    MANAGED=true
++                    break
++                fi
++            done <"/proc/$PID/cmdline"
++        fi
++    fi
++    if [ "$MANAGED" = false ]; then
++        echo "ERROR: Port 18080 is already in use by a service outside this ChartMuseum installation." >&2
++        exit 1
++    fi
++    if grep -zFxq -- --disable-statefiles "/proc/$PID/cmdline" &&
++        curl -fs --max-time 2 http://127.0.0.1:18080/health >/dev/null; then
++        echo "Reusing the existing ChartMuseum on port 18080."
++        exit 0
++    fi
++
++    echo "Restarting the existing ChartMuseum on port 18080..."
++    kill "$PID"
++    DEADLINE=$((SECONDS + 10))
++    while [ "$SECONDS" -lt "$DEADLINE" ] && [ -n "$(ss -H -ltn 'sport = :18080')" ]; do
++        sleep 1
++    done
++    if [ -n "$(ss -H -ltn 'sport = :18080')" ]; then
++        echo "ERROR: ChartMuseum could not release port 18080. Check $LOG_FILE." >&2
++        exit 1
++    fi
++fi
++
++if [ ! -x "$CHARTMUSEUM_BIN" ]; then
++    ARCHIVE=chartmuseum-v0.13.1-linux-${ARCH}.tar.gz
++    DOWNLOAD_DIR=$(mktemp -d)
++    trap 'rm -rf "$DOWNLOAD_DIR"' EXIT
++    wget -O "$DOWNLOAD_DIR/$ARCHIVE" "https://get.helm.sh/$ARCHIVE"
++    tar -xzf "$DOWNLOAD_DIR/$ARCHIVE" -C "$DOWNLOAD_DIR"
++    install -D -m 755 "$DOWNLOAD_DIR/linux-${ARCH}/chartmuseum" "$CHARTMUSEUM_BIN"
++fi
++
++mkdir -p "$STORAGE_DIR"
++# Build the index from stored charts instead of reusing index-cache.yaml.
++nohup env -u DEBUG "$CHARTMUSEUM_BIN" --port=18080 --storage=local --storage-local-rootdir="$STORAGE_DIR" --disable-statefiles >"$LOG_FILE" 2>&1 </dev/null &
++CHARTMUSEUM_PID=$!
++DEADLINE=$((SECONDS + 30))
++while [ "$SECONDS" -lt "$DEADLINE" ]; do
++    if ! kill -0 "$CHARTMUSEUM_PID" 2>/dev/null; then
++        echo "ERROR: ChartMuseum exited. Check $LOG_FILE." >&2
++        exit 1
++    fi
++    if ss -H -ltnp 'sport = :18080' | grep -Fq "pid=$CHARTMUSEUM_PID," &&
++        curl -fs --max-time 2 http://127.0.0.1:18080/health >/dev/null; then
++        echo "ChartMuseum is ready."
++        exit 0
++    fi
++    sleep 1
++done
++kill "$CHARTMUSEUM_PID" 2>/dev/null || true
++echo "ERROR: ChartMuseum on port 18080 is not ready. Check $LOG_FILE." >&2
++exit 1

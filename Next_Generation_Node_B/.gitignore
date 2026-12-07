@@ -8,6 +8,8 @@
 /logs/
 /mbedtls-*/
 /ocudu/
+/netconf_credentials.json
+/netconf_credentials.json.??????
 /ocudu_netconf/
 /ocudu_o1_adapter/
 /zmq_channel_emulator/

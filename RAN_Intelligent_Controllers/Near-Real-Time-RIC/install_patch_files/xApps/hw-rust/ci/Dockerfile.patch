@@ -1,0 +1,17 @@
+diff --git a/ci/Dockerfile b/ci/Dockerfile
+index 0fad28c..d6b8ec8 100644
+--- a/ci/Dockerfile
++++ b/ci/Dockerfile
+@@ -1,4 +1,4 @@
+ # First get the builder image
+-FROM rust:1-bullseye as xapp-rust-builder
++FROM rust:1.98.0-bookworm as xapp-rust-builder
+
+ # libclang is a dependency of the bindgen crate. See https://internals.rust-lang.org/t/consider-shipping-libclang-with-rust-toolchain/12241
+@@ -14,4 +14,6 @@ RUN wget --content-disposition https://packagecloud.io/o-ran-sc/staging/packages
+
+ ENV PATH=/usr/local/cargo/bin:$PATH
++ENV LIBRARY_PATH=/usr/local/lib
++ENV LD_LIBRARY_PATH=/usr/local/lib
+
+ RUN mkdir -p /ws

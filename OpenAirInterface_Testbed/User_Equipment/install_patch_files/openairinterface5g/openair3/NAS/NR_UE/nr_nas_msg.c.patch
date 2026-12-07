@@ -1,8 +1,8 @@
 diff --git a/openair3/NAS/NR_UE/nr_nas_msg.c b/openair3/NAS/NR_UE/nr_nas_msg.c
-index 75145a48c2..d3bbc09746 100644
+index bff9a9150f..1837863f89 100644
 --- a/openair3/NAS/NR_UE/nr_nas_msg.c
 +++ b/openair3/NAS/NR_UE/nr_nas_msg.c
-@@ -60,8 +60,9 @@
+@@ -64,8 +64,9 @@
  #include "x963_kdf.h"
  #include "sha_256_hmac.h"
  static const char hex[] = "0123456789abcdef";
@@ -14,7 +14,7 @@ index 75145a48c2..d3bbc09746 100644
  #else
  #define MY_OPENSSL_VERSION_STR SSLeay_version(SSLEAY_VERSION)
  #endif
-@@ -400,6 +401,7 @@ static security_state_t nas_security_rx_process(nr_ue_nas_t *nas, byte_array_t b
+@@ -418,6 +419,7 @@ static security_state_t nas_security_rx_process(nr_ue_nas_t *nas, byte_array_t b
    return NAS_SECURITY_INTEGRITY_PASSED;
  }
  
@@ -22,7 +22,7 @@ index 75145a48c2..d3bbc09746 100644
  static void suci_profile_scheme_a_generate_output(const uint8_t home_network_public_key[32],
                                                    const char *msin,
                                                    const size_t msin_len,
-@@ -476,6 +478,7 @@ static void suci_profile_scheme_a_generate_output(const uint8_t home_network_pub
+@@ -494,6 +496,7 @@ static void suci_profile_scheme_a_generate_output(const uint8_t home_network_pub
      *schemeoutput++ = hex[mac_full[i] & 0x0F];
    }
  }

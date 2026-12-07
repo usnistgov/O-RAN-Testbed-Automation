@@ -1,0 +1,12 @@
+diff --git a/smo-install/scripts/sub-scripts/build-oran.sh b/smo-install/scripts/sub-scripts/build-oran.sh
+index 90399d9..85f28f3 100755
+--- a/smo-install/scripts/sub-scripts/build-oran.sh
++++ b/smo-install/scripts/sub-scripts/build-oran.sh
+@@ -32,4 +32,4 @@ sudo apt-get install make -y
+
+ echo  '### Building ORAN part ###'
+-(cd ../../oran_oom && make all)
+-(cd ../../oran_oom/smo && make all)
+\ No newline at end of file
++(cd ../../oran_oom && make all) || exit 1
++(cd ../../oran_oom/smo && make all)

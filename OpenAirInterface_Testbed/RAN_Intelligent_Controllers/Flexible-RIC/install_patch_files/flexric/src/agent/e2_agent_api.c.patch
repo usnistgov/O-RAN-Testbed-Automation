@@ -1,0 +1,13 @@
+diff --git a/src/agent/e2_agent_api.c b/src/agent/e2_agent_api.c
+index f5d746af..2c85be18 100644
+--- a/src/agent/e2_agent_api.c
++++ b/src/agent/e2_agent_api.c
+@@ -74,7 +74,7 @@ void init_agent_api(int mcc,
+   const e2ap_plmn_t plmn = {.mcc = mcc, .mnc = mnc, .mnc_digit_len = mnc_digit_len};
+   global_e2_node_id_t ge2ni = init_ge2ni(ran_type, plmn, nb_id, cu_du_id ); 
+ 
+-  uint16_t e2ap_server_port = args->e2ap_port;
++  uint16_t e2ap_server_port = args->e2ap_port ? args->e2ap_port : E2AP_DEFAULT_PORT;
+ 
+   char* ran_type_str = get_ngran_name(ran_type);
+   char str[128] = {0};

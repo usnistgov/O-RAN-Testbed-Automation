@@ -22,6 +22,7 @@
 #include "../rnd/fill_rnd_data_kpm.h"                  
 #include "../rnd/fill_rnd_data_slice.h"                  
 #include "../rnd/fill_rnd_data_e2_setup_req.h"                  
+#include "../rnd/rnd_seed.h"
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -276,8 +277,13 @@ void sm_cb_kpm(sm_ag_if_rd_t const* rd)
 
   kpm_ind_data_t const* kpm = &rd->ind.kpm.ind;
 
+#if defined KPM_V2_01 || defined KPM_V2_03
+  int64_t const start_us = (int64_t)kpm->hdr.kpm_ric_ind_hdr_format_1.collectStartTime * 1000000; // whole seconds in v2
+#else
+  int64_t const start_us = kpm->hdr.kpm_ric_ind_hdr_format_1.collectStartTime;
+#endif
   int64_t now = time_now_us();
-  printf("KPM ind_msg latency = %ld μs\n", now - kpm->hdr.kpm_ric_ind_hdr_format_1.collectStartTime);
+  printf("KPM ind_msg latency = %ld μs\n", now - start_us);
 }
 
 static
@@ -383,6 +389,8 @@ sm_io_ag_ran_t init_sm_io_ag_ran(void)
 
 int main(int argc, char *argv[])
 {
+  init_rnd_seed(NULL);
+
   // Init the Agent
   const int mcc = 208; 
   const int mnc = 92; 

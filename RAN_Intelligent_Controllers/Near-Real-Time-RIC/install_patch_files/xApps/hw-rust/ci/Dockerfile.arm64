@@ -1,0 +1,50 @@
+# First get the builder image
+FROM rust:1.98.0-bookworm AS xapp-rust-builder
+
+# libclang is a dependency of the bindgen crate. See https://internals.rust-lang.org/t/consider-shipping-libclang-with-rust-toolchain/12241
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    cmake libclang-dev protobuf-compiler redis-server
+
+RUN git clone --branch 4.8.2 --depth 1 https://gerrit.o-ran-sc.org/r/ric-plt/lib/rmr.git /tmp/rmr && \
+    cd /tmp/rmr && \
+    test "$(git rev-parse HEAD)" = "817516b6d7d3ffd874192c3a5342ead4c5da498b" && \
+    cmake -S . -B build -DDEV_PKG=1 -DIGNORE_LIBDIR=1 && \
+    cmake --build build --parallel && cmake --install build && \
+    cmake -S . -B build -DDEV_PKG=0 -DIGNORE_LIBDIR=1 && \
+    cmake --build build --parallel && cmake --install build && \
+    ldconfig
+
+# Use published RMR headers containing message types not in source tag
+RUN wget -O /tmp/rmr-dev.deb https://packagecloud.io/o-ran-sc/staging/packages/debian/stretch/rmr-dev_4.8.2_amd64.deb/download.deb && \
+    echo "141b6812d20c006735076eda6dde3643d73fcb11a8dc93f25861b79551cc0dcb  /tmp/rmr-dev.deb" | sha256sum -c - && \
+    dpkg-deb -x /tmp/rmr-dev.deb /tmp/rmr-dev && \
+    cp /tmp/rmr-dev/usr/local/include/rmr/*.h /usr/local/include/rmr/
+
+ENV LIBRARY_PATH=/usr/local/lib
+ENV LD_LIBRARY_PATH=/usr/local/lib
+
+WORKDIR /ws
+
+# Copy
+COPY src/ /ws/src/
+COPY config/ /ws/config/
+COPY Cargo.toml /ws/
+
+# Build Release Binary
+RUN cargo build --release
+
+RUN cargo test --release
+
+# Final deployment container
+FROM debian:bookworm-slim
+
+ENV CFG_FILE=config/config-file.json
+ENV RMR_SEED_RT=config/uta_rtg.rt
+
+COPY --from=xapp-rust-builder /ws/target/release/hw-rust /hw-rust
+COPY --from=xapp-rust-builder /ws/config/ /config/
+COPY --from=xapp-rust-builder /usr/local/lib/librmr_si.so.4.8.2 /usr/local/lib/
+
+RUN ldconfig
+
+CMD ["/hw-rust"]

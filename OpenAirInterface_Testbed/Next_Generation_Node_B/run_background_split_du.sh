@@ -42,6 +42,7 @@ SCRIPT_DIR=$(dirname "$(realpath "$0")")
 # Parse arguments
 RFSIM_SERVER=1
 IMSCOPE_ENABLED=false
+EXTERNAL_CU=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
     [0-9]*)
@@ -56,15 +57,19 @@ while [[ $# -gt 0 ]]; do
         IMSCOPE_ENABLED=true
         shift
         ;;
+    --external-cu)
+        EXTERNAL_CU=true
+        shift
+        ;;
     *)
-        echo "Unknown argument: $1"
+        echo "ERROR: Unknown argument: $1"
         exit 1
         ;;
     esac
 done
 if [ -z "$DU_NUMBER" ]; then
     echo "ERROR: A DU number must be provided as an argument."
-    echo "    For example, $0 1 [--no-rfsim-server] [--imscope]"
+    echo "    For example, $0 1 [--no-rfsim-server] [--imscope] [--external-cu]"
     exit 1
 fi
 if ! [[ "$DU_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
@@ -88,18 +93,22 @@ else
     if [ "$RFSIM_SERVER" -eq 0 ]; then
         RFSIM_SERVER_ARG="--no-rfsim-server"
     fi
+    EXTERNAL_CU_ARG=""
+    if [ "$EXTERNAL_CU" = "true" ]; then
+        EXTERNAL_CU_ARG=" --external-cu"
+    fi
     sudo -v # Ensure sudo session is active
     if [ "$IMSCOPE_ENABLED" = "true" ]; then
-        if ! "$SCRIPT_DIR/is_cu_ready.sh" | grep -qx true; then
+        if [ "$EXTERNAL_CU" = "false" ] && ! "$SCRIPT_DIR/is_cu_ready.sh" | grep -qx true; then
             "$SCRIPT_DIR/run_background_split_cu.sh"
         fi
         sudo "$SCRIPT_DIR/install_scripts/setup_du_namespace.sh" "$DU_NUMBER"
         if [ -f "$SCRIPT_DIR/logs/split_du${DU_NUMBER}_stdout.txt" ]; then
             sudo chown "${SUDO_USER:-$USER}" "$SCRIPT_DIR/logs/split_du${DU_NUMBER}_stdout.txt"
         fi
-        setsid --wait bash -c "exec stdbuf -oL -eL \"$SCRIPT_DIR/run_split_du.sh\" $DU_NUMBER $RFSIM_SERVER_ARG --imscope" </dev/null >/dev/null 2>&1 &
+        sudo --preserve-env=DISPLAY,XAUTHORITY,WAYLAND_DISPLAY,XDG_RUNTIME_DIR setsid --wait bash -c "exec stdbuf -oL -eL \"$SCRIPT_DIR/run_split_du.sh\" $DU_NUMBER $RFSIM_SERVER_ARG$EXTERNAL_CU_ARG --imscope" </dev/null >/dev/null 2>&1 &
     else
-        sudo setsid --wait bash -c "exec stdbuf -oL -eL \"$SCRIPT_DIR/run_split_du.sh\" $DU_NUMBER $RFSIM_SERVER_ARG" </dev/null >/dev/null 2>&1 &
+        sudo setsid --wait bash -c "exec stdbuf -oL -eL \"$SCRIPT_DIR/run_split_du.sh\" $DU_NUMBER $RFSIM_SERVER_ARG$EXTERNAL_CU_ARG" </dev/null >/dev/null 2>&1 &
     fi
     DU_PID=$!
     stty sane || true

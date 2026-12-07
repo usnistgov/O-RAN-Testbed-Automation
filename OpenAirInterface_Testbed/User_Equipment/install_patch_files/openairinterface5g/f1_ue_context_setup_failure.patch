@@ -1,0 +1,352 @@
+diff --git a/openair2/COMMON/f1ap_messages_def.h b/openair2/COMMON/f1ap_messages_def.h
+index 0ebe798447..f38b223246 100644
+--- a/openair2/COMMON/f1ap_messages_def.h
++++ b/openair2/COMMON/f1ap_messages_def.h
+@@ -41,6 +41,7 @@ MESSAGE_DEF(F1AP_DL_RRC_MESSAGE              , MESSAGE_PRIORITY_MED, f1ap_dl_rrc
+ //MESSAGE_DEF(F1AP_INITIAL_CONTEXT_SETUP_REQ , MESSAGE_PRIORITY_MED, f1ap_initial_context_setup_req_t , f1ap_initial_context_setup_req )
+ MESSAGE_DEF(F1AP_UE_CONTEXT_SETUP_REQ,  MESSAGE_PRIORITY_MED, f1ap_ue_context_setup_req_t, f1ap_ue_context_setup_req)
+ MESSAGE_DEF(F1AP_UE_CONTEXT_SETUP_RESP, MESSAGE_PRIORITY_MED, f1ap_ue_context_setup_resp_t, f1ap_ue_context_setup_resp)
++MESSAGE_DEF(F1AP_UE_CONTEXT_SETUP_FAIL, MESSAGE_PRIORITY_MED, f1ap_ue_context_setup_fail_t, f1ap_ue_context_setup_fail)
+ MESSAGE_DEF(F1AP_UE_CONTEXT_MODIFICATION_REQ, MESSAGE_PRIORITY_MED, f1ap_ue_context_mod_req_t, f1ap_ue_context_mod_req)
+ MESSAGE_DEF(F1AP_UE_CONTEXT_MODIFICATION_RESP, MESSAGE_PRIORITY_MED, f1ap_ue_context_mod_resp_t, f1ap_ue_context_modification_resp)
+ MESSAGE_DEF(F1AP_UE_CONTEXT_MODIFICATION_CONFIRM, MESSAGE_PRIORITY_MED, f1ap_ue_context_modif_confirm_t, f1ap_ue_context_modification_confirm)
+diff --git a/openair2/COMMON/f1ap_messages_types.h b/openair2/COMMON/f1ap_messages_types.h
+index 054c5c3864..09c85c1781 100644
+--- a/openair2/COMMON/f1ap_messages_types.h
++++ b/openair2/COMMON/f1ap_messages_types.h
+@@ -39,6 +39,7 @@
+ #define F1AP_UL_RRC_MESSAGE(mSGpTR)                (mSGpTR)->ittiMsg.f1ap_ul_rrc_message
+ #define F1AP_UE_CONTEXT_SETUP_REQ(mSGpTR)          (mSGpTR)->ittiMsg.f1ap_ue_context_setup_req
+ #define F1AP_UE_CONTEXT_SETUP_RESP(mSGpTR)         (mSGpTR)->ittiMsg.f1ap_ue_context_setup_resp
++#define F1AP_UE_CONTEXT_SETUP_FAIL(mSGpTR)         (mSGpTR)->ittiMsg.f1ap_ue_context_setup_fail
+ #define F1AP_UE_CONTEXT_MODIFICATION_REQ(mSGpTR)   (mSGpTR)->ittiMsg.f1ap_ue_context_mod_req
+ #define F1AP_UE_CONTEXT_MODIFICATION_RESP(mSGpTR)  (mSGpTR)->ittiMsg.f1ap_ue_context_modification_resp
+ #define F1AP_UE_CONTEXT_MODIFICATION_FAIL(mSGpTR)  (mSGpTR)->ittiMsg.f1ap_ue_context_modification_fail
+@@ -578,6 +579,14 @@ typedef struct f1ap_ue_context_mod_resp_s {
+   f1ap_srb_setup_t *srbs;
+ } f1ap_ue_context_mod_resp_t;
+ 
++typedef struct f1ap_ue_context_setup_fail_s {
++  uint32_t gNB_CU_ue_id;
++  bool has_gNB_DU_ue_id;
++  uint32_t gNB_DU_ue_id;
++  f1ap_Cause_t cause;
++  long cause_value;
++} f1ap_ue_context_setup_fail_t;
++
+ typedef struct f1ap_ue_context_modif_required_s {
+   uint32_t gNB_CU_ue_id;
+   uint32_t gNB_DU_ue_id;
+diff --git a/openair2/F1AP/f1ap_cu_ue_context_management.c b/openair2/F1AP/f1ap_cu_ue_context_management.c
+index e1e1597cc4..7589a1a1d3 100644
+--- a/openair2/F1AP/f1ap_cu_ue_context_management.c
++++ b/openair2/F1AP/f1ap_cu_ue_context_management.c
+@@ -62,11 +62,17 @@ int CU_handle_UE_CONTEXT_SETUP_RESPONSE(instance_t instance, sctp_assoc_t assoc_
+ 
+ int CU_handle_UE_CONTEXT_SETUP_FAILURE(instance_t instance, sctp_assoc_t assoc_id, uint32_t stream, F1AP_F1AP_PDU_t *pdu)
+ {
+-  UNUSED(instance);
+-  UNUSED(assoc_id);
+   UNUSED(stream);
+-  UNUSED(pdu);
+-  AssertFatal(1==0,"Not implemented yet\n");
++  f1ap_ue_context_setup_fail_t fail = {0};
++  if (!decode_ue_context_setup_fail(pdu, &fail)) {
++    LOG_E(F1AP, "cannot decode F1 UE Context Setup Failure\n");
++    return -1;
++  }
++  MessageDef *msg = itti_alloc_new_message(TASK_DU_F1, 0, F1AP_UE_CONTEXT_SETUP_FAIL);
++  msg->ittiMsgHeader.originInstance = assoc_id;
++  F1AP_UE_CONTEXT_SETUP_FAIL(msg) = fail;
++  itti_send_msg_to_task(TASK_RRC_GNB, instance, msg);
++  return 0;
+ }
+ 
+ int CU_handle_UE_CONTEXT_RELEASE_REQUEST(instance_t instance, sctp_assoc_t assoc_id, uint32_t stream, F1AP_F1AP_PDU_t *pdu)
+diff --git a/openair2/F1AP/f1ap_du_task.c b/openair2/F1AP/f1ap_du_task.c
+index b8fc5acef4..87baba2a35 100644
+--- a/openair2/F1AP/f1ap_du_task.c
++++ b/openair2/F1AP/f1ap_du_task.c
+@@ -164,6 +164,10 @@ void *F1AP_DU_task(void *arg)
+         free_ue_context_setup_resp(&F1AP_UE_CONTEXT_SETUP_RESP(msg));
+         break;
+ 
++      case F1AP_UE_CONTEXT_SETUP_FAIL:
++        DU_send_UE_CONTEXT_SETUP_FAILURE(assoc_id, &F1AP_UE_CONTEXT_SETUP_FAIL(msg));
++        break;
++
+       case F1AP_UE_CONTEXT_MODIFICATION_RESP:
+         DU_send_UE_CONTEXT_MODIFICATION_RESPONSE(assoc_id, &F1AP_UE_CONTEXT_MODIFICATION_RESP(msg));
+         break;
+diff --git a/openair2/F1AP/f1ap_du_ue_context_management.c b/openair2/F1AP/f1ap_du_ue_context_management.c
+index 9c488681e0..8bcfea4d95 100644
+--- a/openair2/F1AP/f1ap_du_ue_context_management.c
++++ b/openair2/F1AP/f1ap_du_ue_context_management.c
+@@ -52,10 +52,19 @@ int DU_send_UE_CONTEXT_SETUP_RESPONSE(sctp_assoc_t assoc_id, f1ap_ue_context_set
+   return 0;
+ }
+ 
+-int DU_send_UE_CONTEXT_SETUP_FAILURE(sctp_assoc_t assoc_id)
++int DU_send_UE_CONTEXT_SETUP_FAILURE(sctp_assoc_t assoc_id, const f1ap_ue_context_setup_fail_t *fail)
+ {
+-  UNUSED(assoc_id);
+-  AssertFatal(1==0,"Not implemented yet\n");
++  F1AP_F1AP_PDU_t *pdu = encode_ue_context_setup_fail(fail);
++  uint8_t *buffer = NULL;
++  uint32_t len = 0;
++  if (f1ap_encode_pdu(pdu, &buffer, &len) < 0) {
++    LOG_E(F1AP, "Failed to encode F1 UE Context Setup Failure\n");
++    ASN_STRUCT_FREE(asn_DEF_F1AP_F1AP_PDU, pdu);
++    return -1;
++  }
++  f1ap_itti_send_sctp_data_req(assoc_id, buffer, len);
++  ASN_STRUCT_FREE(asn_DEF_F1AP_F1AP_PDU, pdu);
++  return 0;
+ }
+ 
+ int DU_send_UE_CONTEXT_RELEASE_REQUEST(sctp_assoc_t assoc_id, f1ap_ue_context_rel_req_t *req)
+diff --git a/openair2/F1AP/f1ap_du_ue_context_management.h b/openair2/F1AP/f1ap_du_ue_context_management.h
+index 8446b60902..a341a5fa1e 100644
+--- a/openair2/F1AP/f1ap_du_ue_context_management.h
++++ b/openair2/F1AP/f1ap_du_ue_context_management.h
+@@ -11,7 +11,7 @@
+ int DU_send_UE_CONTEXT_SETUP_RESPONSE(sctp_assoc_t assoc_id, f1ap_ue_context_setup_resp_t *resp);
+ 
+ int DU_handle_UE_CONTEXT_SETUP_REQUEST(instance_t instance, sctp_assoc_t assoc_id, uint32_t stream, F1AP_F1AP_PDU_t *pdu);
+-int DU_send_UE_CONTEXT_SETUP_FAILURE(sctp_assoc_t assoc_id);
++int DU_send_UE_CONTEXT_SETUP_FAILURE(sctp_assoc_t assoc_id, const f1ap_ue_context_setup_fail_t *fail);
+ 
+ 
+ /*
+diff --git a/openair2/F1AP/lib/f1ap_ue_context.c b/openair2/F1AP/lib/f1ap_ue_context.c
+index eb667c0ca6..dcb37941f5 100644
+--- a/openair2/F1AP/lib/f1ap_ue_context.c
++++ b/openair2/F1AP/lib/f1ap_ue_context.c
+@@ -1442,6 +1442,104 @@ void free_ue_context_setup_req(f1ap_ue_context_setup_req_t *req)
+ /**
+  * @brief Encode F1 UE context setup response to ASN.1
+  */
++F1AP_F1AP_PDU_t *encode_ue_context_setup_fail(const f1ap_ue_context_setup_fail_t *msg)
++{
++  F1AP_F1AP_PDU_t *pdu = calloc_or_fail(1, sizeof(*pdu));
++  pdu->present = F1AP_F1AP_PDU_PR_unsuccessfulOutcome;
++  asn1cCalloc(pdu->choice.unsuccessfulOutcome, outcome);
++  outcome->procedureCode = F1AP_ProcedureCode_id_UEContextSetup;
++  outcome->criticality = F1AP_Criticality_reject;
++  outcome->value.present = F1AP_UnsuccessfulOutcome__value_PR_UEContextSetupFailure;
++  F1AP_UEContextSetupFailure_t *fail = &outcome->value.choice.UEContextSetupFailure;
++
++  asn1cSequenceAdd(fail->protocolIEs.list, F1AP_UEContextSetupFailureIEs_t, cu_id);
++  cu_id->id = F1AP_ProtocolIE_ID_id_gNB_CU_UE_F1AP_ID;
++  cu_id->criticality = F1AP_Criticality_reject;
++  cu_id->value.present = F1AP_UEContextSetupFailureIEs__value_PR_GNB_CU_UE_F1AP_ID;
++  cu_id->value.choice.GNB_CU_UE_F1AP_ID = msg->gNB_CU_ue_id;
++
++  if (msg->has_gNB_DU_ue_id) {
++    asn1cSequenceAdd(fail->protocolIEs.list, F1AP_UEContextSetupFailureIEs_t, du_id);
++    du_id->id = F1AP_ProtocolIE_ID_id_gNB_DU_UE_F1AP_ID;
++    du_id->criticality = F1AP_Criticality_ignore;
++    du_id->value.present = F1AP_UEContextSetupFailureIEs__value_PR_GNB_DU_UE_F1AP_ID;
++    du_id->value.choice.GNB_DU_UE_F1AP_ID = msg->gNB_DU_ue_id;
++  }
++
++  asn1cSequenceAdd(fail->protocolIEs.list, F1AP_UEContextSetupFailureIEs_t, cause_ie);
++  cause_ie->id = F1AP_ProtocolIE_ID_id_Cause;
++  cause_ie->criticality = F1AP_Criticality_ignore;
++  cause_ie->value.present = F1AP_UEContextSetupFailureIEs__value_PR_Cause;
++  F1AP_Cause_t *cause = &cause_ie->value.choice.Cause;
++  switch (msg->cause) {
++    case F1AP_CAUSE_RADIO_NETWORK:
++      cause->present = F1AP_Cause_PR_radioNetwork;
++      cause->choice.radioNetwork = msg->cause_value;
++      break;
++    case F1AP_CAUSE_TRANSPORT:
++      cause->present = F1AP_Cause_PR_transport;
++      cause->choice.transport = msg->cause_value;
++      break;
++    case F1AP_CAUSE_PROTOCOL:
++      cause->present = F1AP_Cause_PR_protocol;
++      cause->choice.protocol = msg->cause_value;
++      break;
++    case F1AP_CAUSE_MISC:
++      cause->present = F1AP_Cause_PR_misc;
++      cause->choice.misc = msg->cause_value;
++      break;
++    default:
++      AssertFatal(false, "UE Context Setup Failure needs a valid cause\n");
++  }
++  return pdu;
++}
++
++bool decode_ue_context_setup_fail(const F1AP_F1AP_PDU_t *pdu, f1ap_ue_context_setup_fail_t *out)
++{
++  DevAssert(out != NULL);
++  memset(out, 0, sizeof(*out));
++  F1AP_UEContextSetupFailure_t *fail = &pdu->choice.unsuccessfulOutcome->value.choice.UEContextSetupFailure;
++  F1AP_UEContextSetupFailureIEs_t *ie = NULL;
++  F1AP_LIB_FIND_IE(F1AP_UEContextSetupFailureIEs_t, ie, &fail->protocolIEs.list, F1AP_ProtocolIE_ID_id_gNB_CU_UE_F1AP_ID, true);
++  if (ie->value.present != F1AP_UEContextSetupFailureIEs__value_PR_GNB_CU_UE_F1AP_ID)
++    return false;
++  out->gNB_CU_ue_id = ie->value.choice.GNB_CU_UE_F1AP_ID;
++
++  F1AP_LIB_FIND_IE(F1AP_UEContextSetupFailureIEs_t, ie, &fail->protocolIEs.list, F1AP_ProtocolIE_ID_id_gNB_DU_UE_F1AP_ID, false);
++  if (ie != NULL) {
++    if (ie->value.present != F1AP_UEContextSetupFailureIEs__value_PR_GNB_DU_UE_F1AP_ID)
++      return false;
++    out->has_gNB_DU_ue_id = true;
++    out->gNB_DU_ue_id = ie->value.choice.GNB_DU_UE_F1AP_ID;
++  }
++
++  F1AP_LIB_FIND_IE(F1AP_UEContextSetupFailureIEs_t, ie, &fail->protocolIEs.list, F1AP_ProtocolIE_ID_id_Cause, true);
++  if (ie->value.present != F1AP_UEContextSetupFailureIEs__value_PR_Cause)
++    return false;
++  const F1AP_Cause_t *cause = &ie->value.choice.Cause;
++  switch (cause->present) {
++    case F1AP_Cause_PR_radioNetwork:
++      out->cause = F1AP_CAUSE_RADIO_NETWORK;
++      out->cause_value = cause->choice.radioNetwork;
++      break;
++    case F1AP_Cause_PR_transport:
++      out->cause = F1AP_CAUSE_TRANSPORT;
++      out->cause_value = cause->choice.transport;
++      break;
++    case F1AP_Cause_PR_protocol:
++      out->cause = F1AP_CAUSE_PROTOCOL;
++      out->cause_value = cause->choice.protocol;
++      break;
++    case F1AP_Cause_PR_misc:
++      out->cause = F1AP_CAUSE_MISC;
++      out->cause_value = cause->choice.misc;
++      break;
++    default:
++      return false;
++  }
++  return true;
++}
++
+ F1AP_F1AP_PDU_t *encode_ue_context_setup_resp(const f1ap_ue_context_setup_resp_t *msg)
+ {
+   F1AP_F1AP_PDU_t *pdu = calloc_or_fail(1, sizeof(*pdu));
+diff --git a/openair2/F1AP/lib/f1ap_ue_context.h b/openair2/F1AP/lib/f1ap_ue_context.h
+index c234498577..918354a2b2 100644
+--- a/openair2/F1AP/lib/f1ap_ue_context.h
++++ b/openair2/F1AP/lib/f1ap_ue_context.h
+@@ -21,6 +21,8 @@ bool decode_ue_context_setup_resp(const struct F1AP_F1AP_PDU *pdu, f1ap_ue_conte
+ f1ap_ue_context_setup_resp_t cp_ue_context_setup_resp(const f1ap_ue_context_setup_resp_t *orig);
+ bool eq_ue_context_setup_resp(const f1ap_ue_context_setup_resp_t *a, const f1ap_ue_context_setup_resp_t *b);
+ void free_ue_context_setup_resp(f1ap_ue_context_setup_resp_t *resp);
++struct F1AP_F1AP_PDU *encode_ue_context_setup_fail(const f1ap_ue_context_setup_fail_t *msg);
++bool decode_ue_context_setup_fail(const struct F1AP_F1AP_PDU *pdu, f1ap_ue_context_setup_fail_t *out);
+ 
+ struct F1AP_F1AP_PDU *encode_ue_context_mod_req(const f1ap_ue_context_mod_req_t *msg);
+ bool decode_ue_context_mod_req(const struct F1AP_F1AP_PDU *pdu, f1ap_ue_context_mod_req_t *out);
+diff --git a/openair2/F1AP/tests/f1ap_lib_test.c b/openair2/F1AP/tests/f1ap_lib_test.c
+index 714677d5ef..1e3a51470f 100644
+--- a/openair2/F1AP/tests/f1ap_lib_test.c
++++ b/openair2/F1AP/tests/f1ap_lib_test.c
+@@ -1115,6 +1115,32 @@ static void test_f1ap_ue_context_setup_response_simple()
+   printf("%s() successful\n", __func__);
+ }
+ 
++static void test_f1ap_ue_context_setup_failure()
++{
++  for (int with_du_id = 0; with_du_id < 2; ++with_du_id) {
++    f1ap_ue_context_setup_fail_t orig = {
++        .gNB_CU_ue_id = 12,
++        .has_gNB_DU_ue_id = with_du_id,
++        .gNB_DU_ue_id = 0x1234,
++        .cause = F1AP_CAUSE_RADIO_NETWORK,
++        .cause_value = with_du_id ? 11 : 8, // cell-not-available and no-radio-resources-available
++    };
++    F1AP_F1AP_PDU_t *f1enc = encode_ue_context_setup_fail(&orig);
++    F1AP_F1AP_PDU_t *f1dec = f1ap_encode_decode(f1enc);
++    f1ap_msg_free(f1enc);
++
++    f1ap_ue_context_setup_fail_t decoded = {0};
++    AssertFatal(decode_ue_context_setup_fail(f1dec, &decoded), "Cannot decode UE Context Setup Failure\n");
++    f1ap_msg_free(f1dec);
++    AssertFatal(decoded.gNB_CU_ue_id == orig.gNB_CU_ue_id, "CU UE ID changed\n");
++    AssertFatal(decoded.has_gNB_DU_ue_id == orig.has_gNB_DU_ue_id, "DU UE ID presence changed\n");
++    if (with_du_id)
++      AssertFatal(decoded.gNB_DU_ue_id == orig.gNB_DU_ue_id, "DU UE ID changed\n");
++    AssertFatal(decoded.cause == orig.cause && decoded.cause_value == orig.cause_value, "Cause changed\n");
++  }
++  printf("%s() successful\n", __func__);
++}
++
+ static void test_f1ap_ue_context_modification_request()
+ {
+   f1ap_ue_context_mod_req_t orig = {
+@@ -2749,6 +2775,7 @@ int main()
+   test_f1ap_ue_context_setup_request_simple();
+   test_f1ap_ue_context_setup_response();
+   test_f1ap_ue_context_setup_response_simple();
++  test_f1ap_ue_context_setup_failure();
+   test_f1ap_ue_context_modification_request();
+   test_f1ap_ue_context_modification_request_simple();
+   test_f1ap_ue_context_modification_response();
+diff --git a/openair2/LAYER2/NR_MAC_gNB/mac_rrc_ul.h b/openair2/LAYER2/NR_MAC_gNB/mac_rrc_ul.h
+index 45c63a0217..73bc3343a0 100644
+--- a/openair2/LAYER2/NR_MAC_gNB/mac_rrc_ul.h
++++ b/openair2/LAYER2/NR_MAC_gNB/mac_rrc_ul.h
+@@ -15,6 +15,7 @@ typedef void (*f1_setup_request_func_t)(const f1ap_setup_req_t* req);
+ typedef void (*gnb_du_configuration_update_t)(const f1ap_gnb_du_configuration_update_t *upd);
+ 
+ typedef void (*ue_context_setup_response_func_t)(const f1ap_ue_context_setup_resp_t *resp);
++typedef void (*ue_context_setup_failure_func_t)(const f1ap_ue_context_setup_fail_t *fail);
+ typedef void (*ue_context_modification_response_func_t)(const f1ap_ue_context_mod_resp_t *resp);
+ typedef void (*ue_context_modification_required_func_t)(const f1ap_ue_context_modif_required_t *t);
+ typedef void (*ue_context_release_request_func_t)(const f1ap_ue_context_rel_req_t* req);
+diff --git a/openair2/LAYER2/NR_MAC_gNB/mac_rrc_ul_direct.c b/openair2/LAYER2/NR_MAC_gNB/mac_rrc_ul_direct.c
+index d7d826e552..58031613b0 100644
+--- a/openair2/LAYER2/NR_MAC_gNB/mac_rrc_ul_direct.c
++++ b/openair2/LAYER2/NR_MAC_gNB/mac_rrc_ul_direct.c
+@@ -51,6 +51,14 @@ static void ue_context_setup_response_direct(const f1ap_ue_context_setup_resp_t
+   itti_send_msg_to_task(TASK_RRC_GNB, 0, msg);
+ }
+ 
++static void ue_context_setup_failure_direct(const f1ap_ue_context_setup_fail_t *fail)
++{
++  MessageDef *msg = itti_alloc_new_message(TASK_MAC_GNB, 0, F1AP_UE_CONTEXT_SETUP_FAIL);
++  msg->ittiMsgHeader.originInstance = -1; // means monolithic
++  F1AP_UE_CONTEXT_SETUP_FAIL(msg) = *fail;
++  itti_send_msg_to_task(TASK_RRC_GNB, 0, msg);
++}
++
+ static void ue_context_modification_response_direct(const f1ap_ue_context_mod_resp_t *resp)
+ {
+   MessageDef *msg = itti_alloc_new_message(TASK_MAC_GNB, 0, F1AP_UE_CONTEXT_MODIFICATION_RESP);
+@@ -147,6 +155,7 @@ void mac_rrc_ul_direct_init(struct nr_mac_rrc_ul_if_s *mac_rrc)
+   mac_rrc->f1_setup_request = f1_setup_request_direct;
+   mac_rrc->gnb_du_configuration_update = gnb_du_configuration_update_direct;
+   mac_rrc->ue_context_setup_response = ue_context_setup_response_direct;
++  mac_rrc->ue_context_setup_failure = ue_context_setup_failure_direct;
+   mac_rrc->ue_context_modification_response = ue_context_modification_response_direct;
+   mac_rrc->ue_context_modification_required = ue_context_modification_required_direct;
+   mac_rrc->ue_context_release_request = ue_context_release_request_direct;
+diff --git a/openair2/LAYER2/NR_MAC_gNB/mac_rrc_ul_f1ap.c b/openair2/LAYER2/NR_MAC_gNB/mac_rrc_ul_f1ap.c
+index f495bd938d..ff5bcc5bfb 100644
+--- a/openair2/LAYER2/NR_MAC_gNB/mac_rrc_ul_f1ap.c
++++ b/openair2/LAYER2/NR_MAC_gNB/mac_rrc_ul_f1ap.c
+@@ -69,6 +69,13 @@ static void ue_context_setup_response_f1ap(const f1ap_ue_context_setup_resp_t *r
+   itti_send_msg_to_task(TASK_DU_F1, 0, msg);
+ }
+ 
++static void ue_context_setup_failure_f1ap(const f1ap_ue_context_setup_fail_t *fail)
++{
++  MessageDef *msg = itti_alloc_new_message(TASK_MAC_GNB, 0, F1AP_UE_CONTEXT_SETUP_FAIL);
++  F1AP_UE_CONTEXT_SETUP_FAIL(msg) = *fail;
++  itti_send_msg_to_task(TASK_DU_F1, 0, msg);
++}
++
+ static void ue_context_modification_response_f1ap(const f1ap_ue_context_mod_resp_t *resp)
+ {
+   MessageDef *msg = itti_alloc_new_message(TASK_MAC_GNB, 0, F1AP_UE_CONTEXT_MODIFICATION_RESP);
+@@ -156,6 +163,7 @@ void mac_rrc_ul_f1ap_init(struct nr_mac_rrc_ul_if_s *mac_rrc)
+   mac_rrc->f1_setup_request = f1_setup_request_f1ap;
+   mac_rrc->gnb_du_configuration_update = gnb_du_configuration_update_f1ap;
+   mac_rrc->ue_context_setup_response = ue_context_setup_response_f1ap;
++  mac_rrc->ue_context_setup_failure = ue_context_setup_failure_f1ap;
+   mac_rrc->ue_context_modification_response = ue_context_modification_response_f1ap;
+   mac_rrc->ue_context_modification_required = ue_context_modification_required_f1ap;
+   mac_rrc->ue_context_release_request = ue_context_release_request_f1ap;

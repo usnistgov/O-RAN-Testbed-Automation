@@ -43,18 +43,30 @@ SCRIPT_DIR=$(dirname "$(realpath "$0")")
 PARENT_DIR=$(dirname "$SCRIPT_DIR")
 cd "$PARENT_DIR"
 
+IMPORT_ARGS=()
+case "$(uname -m)" in
+aarch64 | arm64)
+    IMPORT_ARGS=(--platform linux/amd64)
+    ;;
+esac
+
 if [ "$CLEAN_INSTALL" != "true" ] && XAPP_DEPLOYMENT=$(kubectl get deployment -n ricxapp -o name 2>/dev/null | grep -m1 'kpimon-go' || true) && [ -n "$XAPP_DEPLOYMENT" ]; then
     echo "Restarting KPI Monitor xApp (kpimon-go)..."
     if kubectl rollout restart -n ricxapp "$XAPP_DEPLOYMENT" && kubectl rollout status -n ricxapp "$XAPP_DEPLOYMENT" --timeout=60s; then
         echo "Successfully restarted KPI Monitor xApp."
         exit 0
     fi
+    if [ -f xApps/kpimon-go/kpimon-go.tar ] && ! sudo crictl inspecti 127.0.0.1:80/kpimon-go:latest >/dev/null 2>&1; then
+        echo "Restoring the cached KPI Monitor xApp image..."
+        if sudo ctr -n=k8s.io image import "${IMPORT_ARGS[@]}" xApps/kpimon-go/kpimon-go.tar &&
+            kubectl rollout restart -n ricxapp "$XAPP_DEPLOYMENT" &&
+            kubectl rollout status -n ricxapp "$XAPP_DEPLOYMENT" --timeout=60s; then
+            echo "Successfully restarted KPI Monitor xApp."
+            exit 0
+        fi
+    fi
     # Otherwise continue to the full installation process
 fi
-
-# Run a sudo command every minute to ensure script execution without user interaction
-./install_scripts/start_sudo_refresh.sh
-trap './install_scripts/stop_sudo_refresh.sh 2>/dev/null || true' EXIT
 
 if ! kubectl get pods -n ricplt | grep r4-influxdb-influxdb2 &>/dev/null; then
     echo "The InfluxDB pod is not running, installing it..."
@@ -123,7 +135,7 @@ git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/k
 # Replace my-org with influxdata in control/control.go
 if grep -q '"my-org"' control/control.go; then
     echo "Replacing \"my-org\" with \"influxdata\"..."
-    sed -i 's/"my-org"/"influxdata"/g' control/control.go
+    sed -i '\|^[[:space:]]*//|!s/"my-org"/"influxdata"/g' control/control.go
 fi
 
 # Comment out create_db() function call since it will be created here:
@@ -133,7 +145,13 @@ if grep -qE '^[[:space:]]*create_db\(\)' control/control.go; then
 fi
 # Create the bucket here instead of in the control.go file:
 echo "Creating the 'kpimon' bucket in the 'influxdata' organization if it does not exist..."
-kubectl exec -n ricplt -it r4-influxdb-influxdb2-0 -- influx bucket create --org influxdata --name kpimon --json || true
+BUCKETS=$(kubectl exec -n ricplt r4-influxdb-influxdb2-0 -- influx bucket list --org influxdata --json)
+BUCKET_COUNT=$(printf '%s\n' "$BUCKETS" | jq '[.[] | select(.name == "kpimon")] | length')
+if [ "$BUCKET_COUNT" -eq 0 ]; then
+    kubectl exec -n ricplt r4-influxdb-influxdb2-0 -- influx bucket create --org influxdata --name kpimon --json
+else
+    echo "The 'kpimon' bucket already exists."
+fi
 
 # Set influxdb2.NewClient("http://r4-influxdb-influxdb2.ricplt:80", "$INFLUXDB_TOKEN")
 if grep -q "influxdb2.NewClient(" control/control.go; then
@@ -182,7 +200,7 @@ if [ -f "Dockerfile" ]; then
     if ! grep -q "ENV GIT_SSL_NO_VERIFY=1" Dockerfile; then
         echo "Patching Dockerfile to add 'ENV GIT_SSL_NO_VERIFY=1'..."
         if [ ! -f "Dockerfile.previous" ]; then
-            cp Dockerfile Dockerfile.previous
+            git show HEAD:Dockerfile >Dockerfile.previous
         fi
         sed -i '/RUN go build .\/kpimon.go/i ENV GIT_SSL_NO_VERIFY=1' Dockerfile
     else
@@ -236,18 +254,40 @@ if [ -z "$FIXED_DOCKER_PERMS" ]; then
     fi
 fi
 
+# Run a sudo command every minute to ensure script execution without user interaction
+"$PARENT_DIR/install_scripts/start_sudo_refresh.sh"
+trap '"$PARENT_DIR/install_scripts/stop_sudo_refresh.sh" 2>/dev/null || true' EXIT
+
+BUILD_ARGS=()
+case "$(uname -m)" in
+aarch64 | arm64)
+    "$PARENT_DIR/install_scripts/ensure_amd64_emulation.sh"
+    if ! git apply --reverse --check --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/kpimon-go/Dockerfile.patch" 2>/dev/null; then
+        git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/kpimon-go/Dockerfile.patch"
+    fi
+    git show "HEAD:Dockerfile" >"$PARENT_DIR/install_patch_files/xApps/kpimon-go/Dockerfile.previous"
+    if ! git apply --reverse --check "$PARENT_DIR/install_patch_files/xApps/kpimon-go/Dockerfile.runtime.patch" 2>/dev/null; then
+        git apply --verbose "$PARENT_DIR/install_patch_files/xApps/kpimon-go/Dockerfile.runtime.patch"
+    fi
+    BUILD_ARGS=(--platform linux/amd64 --build-arg QEMU_GUEST_BASE=0x800000000000 --target kpimon-runtime)
+    ;;
+x86_64 | amd64)
+    BUILD_ARGS=(--target build-kpimon)
+    ;;
+esac
+
 KPIMON_GO_NEWER_FILE=$([ -f kpimon-go.tar ] && find Dockerfile control e2sm kpimon.go -type f -newer kpimon-go.tar -print -quit || true)
 if [ ! -f kpimon-go.tar ] || [ -n "$KPIMON_GO_NEWER_FILE" ]; then
-    docker build --network host -t 127.0.0.1:80/kpimon-go:latest .
+    docker build "${BUILD_ARGS[@]}" --network host -t 127.0.0.1:80/kpimon-go:latest .
     docker save -o kpimon-go.tar 127.0.0.1:80/kpimon-go:latest
     sudo chmod 755 kpimon-go.tar
     sudo chown "${SUDO_USER:-$USER}" kpimon-go.tar
 
-    # Import the image into the containerd container runtime
-    sudo ctr -n=k8s.io image import kpimon-go.tar
 else
     echo "KPI Monitor xApp (kpimon-go) is already built, skipping."
 fi
+
+sudo ctr -n=k8s.io image import "${IMPORT_ARGS[@]}" kpimon-go.tar
 
 echo "Onboarding the KPI Monitor xApp (kpimon-go)..."
 OUTPUT=$(sudo dms_cli onboard ./deploy/config_updated.json ./deploy/schema.json)

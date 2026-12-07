@@ -1,0 +1,28 @@
+diff --git a/smo-install/scripts/sub-scripts/install-smo.sh b/smo-install/scripts/sub-scripts/install-smo.sh
+index f84731c..3744ccd 100755
+--- a/smo-install/scripts/sub-scripts/install-smo.sh
++++ b/smo-install/scripts/sub-scripts/install-smo.sh
+@@ -24,5 +24,22 @@ HELM_REPO=$2
+
+ echo "Installing SMO from HELM Repo : $HELM_REPO"
+-helm upgrade --install oran-smo "$HELM_REPO"/smo --namespace smo -f "$OVERRIDEYAML"  --timeout 15m
++WAIT_TIMEOUT=15m
++HELM_ARGS=()
++case "$(uname -m)" in
++aarch64 | arm64)
++    WAIT_TIMEOUT=30m
++    HELM_ARGS=(--set-string common.opa.image.tag=0.70.0-envoy-17@sha256:7e462b0cc036d399890cd8b8b9ab872bedb74a677c67474869f40b79a199fd0e)
++    ;;
++esac
++helm upgrade --install oran-smo "$HELM_REPO"/smo --namespace smo -f "$OVERRIDEYAML" --timeout "$WAIT_TIMEOUT" "${HELM_ARGS[@]}" || exit 1
++
++case "$(uname -m)" in
++aarch64 | arm64)
++    DEPLOYMENT=$(kubectl get deployment opa -n smo --ignore-not-found -o name) || exit 1
++    if [ -n "$DEPLOYMENT" ]; then
++        kubectl set env -n smo deployment/opa --containers=opa QEMU_GUEST_BASE=0x800000000000 || exit 1
++    fi
++    ;;
++esac
+
+ check_for_secrets() {

@@ -28,8 +28,8 @@
 # damage to property. The software developed by NIST employees is not subject to
 # copyright protection within the United States.
 
-# Do not exit immediately if a command fails
-set +e
+# Exit immediately if a command fails
+set -e
 
 APTVARS="NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive"
 if ! command -v realpath &>/dev/null; then
@@ -43,9 +43,7 @@ cd "$PARENT_DIR"
 
 if [[ "$1" != "bypass_confirmation" && "$1" != "--yes" && "$1" != "-y" ]]; then
     clear
-    echo "This script will remove Docker from the system."
-    echo "This is a destructive operation and may result in data loss."
-    echo "Please ensure you have backed up any necessary docker data before proceeding."
+    echo "This script will remove the O1 adapter source files and Docker image."
     echo
     echo "Do you want to proceed? (Y/n)"
     read -r CONFIRM
@@ -59,10 +57,11 @@ fi
 echo "Uninstalling O1 Adapter..."
 
 if command -v docker &>/dev/null; then
-    ./install_scripts/uninstall_docker.sh
+    "$SCRIPT_DIR/stop_o1_adapter.sh"
+    if docker image inspect adapter-gnb:latest >/dev/null 2>&1; then
+        docker image rm adapter-gnb:latest
+    fi
 fi
-
-./install_scripts/uninstall_lazydocker.sh
 
 sudo rm -rf o1-adapter
 

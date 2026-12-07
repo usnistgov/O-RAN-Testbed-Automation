@@ -1,9 +1,9 @@
 diff --git a/cmake_targets/tools/build_helper b/cmake_targets/tools/build_helper
-index 05eeeba6ca..a9e9e9bec7 100755
+index dff562455c..b1cfdcdbf6 100755
 --- a/cmake_targets/tools/build_helper
 +++ b/cmake_targets/tools/build_helper
 @@ -17,6 +17,7 @@ case "$OS_DISTRO" in
-   centos) OS_BASEDISTRO="fedora"; INSTALLER="dnf"; CMAKE="cmake3" ;; # CentOS Stream
+   centos) OS_BASEDISTRO="fedora"; INSTALLER="dnf"; CMAKE="cmake" ;; # CentOS Stream
    debian) OS_BASEDISTRO="debian"; INSTALLER="apt-get"; CMAKE="cmake" ;;
    ubuntu) OS_BASEDISTRO="debian"; INSTALLER="apt-get"; CMAKE="cmake" ;;
 +  linuxmint) OS_BASEDISTRO="debian"; INSTALLER="apt-get"; CMAKE="cmake" ;;

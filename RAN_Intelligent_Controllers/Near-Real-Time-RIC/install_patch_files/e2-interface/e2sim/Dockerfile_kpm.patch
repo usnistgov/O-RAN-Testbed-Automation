@@ -1,0 +1,13 @@
+diff --git a/e2sim/Dockerfile_kpm b/e2sim/Dockerfile_kpm
+index 63a77b0..88a039a 100755
+--- a/e2sim/Dockerfile_kpm
++++ b/e2sim/Dockerfile_kpm
+@@ -44,5 +44,7 @@ WORKDIR /playpen
+ ARG E2SIM_VER=1.0.0
+
+-RUN apt-get update \
++RUN sed -i 's|^deb |deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] |' /etc/apt/sources.list \
++    && rm -rf /var/lib/apt/lists/* \
++    && apt-get update -o APT::Update::Error-Mode=any \
+ 	&& apt-get install -y \
+ 	build-essential \

@@ -87,7 +87,7 @@ if docker ps -aq -f name=^/oransim$ | grep -q .; then
     echo "Removing stopped Docker container 'oransim'..."
     docker rm oransim >/dev/null
 fi
-docker run -d -it --name oransim -e RAN_FUNC_ID="$RAN_FUNC_ID" -v "$(pwd)/logs:/app/logs" oransim:0.0.999
+docker run --platform linux/amd64 -d -it --name oransim -e RAN_FUNC_ID="$RAN_FUNC_ID" -v "$(pwd)/logs:/app/logs" oransim:0.0.999
 
 kubectl get svc -n ricplt | grep e2term-sctp || true
 

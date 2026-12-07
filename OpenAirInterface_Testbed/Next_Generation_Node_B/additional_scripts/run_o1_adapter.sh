@@ -28,6 +28,7 @@
 # damage to property. The software developed by NIST employees is not subject to
 # copyright protection within the United States.
 
+# Exit immediately if a command fails
 set -e
 
 CURRENT_DIR=$(pwd)
@@ -62,31 +63,17 @@ fi
 
 cd "$PARENT_DIR"
 
-if ! docker images | grep -q "adapter-gnb"; then
-    echo "Docker image 'adapter-gnb' not found. Please run ./install_o1_adapter.sh first."
+if ! docker image inspect adapter-gnb:latest >/dev/null 2>&1; then
+    echo "ERROR: Docker image 'adapter-gnb' not found. Please run ./install_o1_adapter.sh first."
+    exit 1
+fi
+if docker container inspect adapter-gnb >/dev/null 2>&1; then
+    echo "ERROR: Container 'adapter-gnb' already exists. Please stop it before starting the O1 adapter."
+    exit 1
+fi
+if ss -H -tln '( sport = :830 or sport = :6513 )' | grep -q .; then
+    echo "ERROR: Host port 830 or 6513 is already in use. Please stop the conflicting service first."
     exit 1
 fi
 
-if [ ! -d "o1-adapter" ]; then
-    echo "Cannot find o1-adapter directory. Please run ./install_o1_adapter.sh first."
-    exit 1
-fi
-
-cd o1-adapter
-if docker ps -q -f name=^/adapter-gnb$ | grep -q .; then
-    echo "ERROR: Docker container name 'adapter-gnb' is already in use. Stop the existing container before starting the O1 adapter."
-    exit 1
-fi
-if docker ps -aq -f name=^/adapter-gnb$ | grep -q .; then
-    echo "Removing stopped Docker container 'adapter-gnb'..."
-    docker rm adapter-gnb >/dev/null
-fi
-if ss -H -tln "sport = :830" 2>/dev/null | grep -q .; then
-    echo "ERROR: Host port 830 is already in use. Stop the conflicting service before starting the O1 adapter."
-    exit 1
-fi
-
-# Upon exit, stop the O1 adapter
-trap 'trap - EXIT SIGINT SIGTERM; echo "Stopping O1 adapter..."; "$SCRIPT_DIR/stop_o1_adapter.sh"; exit' EXIT SIGINT SIGTERM
-
-./start-adapter.sh --adapter
+exec docker run --init --rm --name adapter-gnb --network=host adapter-gnb:latest

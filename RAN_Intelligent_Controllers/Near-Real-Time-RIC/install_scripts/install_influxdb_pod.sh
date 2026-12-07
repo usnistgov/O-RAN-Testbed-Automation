@@ -30,8 +30,9 @@
 
 echo "# Script: $(realpath "$0") $@"
 
-# Exit immediately if a command fails
+# Exit immediately on command or pipeline failure
 set -e
+set -o pipefail
 
 APTVARS="NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive"
 if ! command -v realpath &>/dev/null; then
@@ -66,6 +67,8 @@ if [ ! -f "../RECIPE_EXAMPLE/$RIC_YAML_FILE_NAME_UPDATED" ]; then
 fi
 RIC_INSTALLATION_STDOUT="$PARENT_DIR/logs/ric_influxdb_installation_stdout.txt"
 mkdir -p "$(dirname "$RIC_INSTALLATION_STDOUT")"
+sudo touch "$RIC_INSTALLATION_STDOUT"
+sudo chown "${SUDO_USER:-$USER}" "$RIC_INSTALLATION_STDOUT"
 
 sudo helm upgrade --install r4-influxdb ../helm/influxdb --namespace ricplt --values "../RECIPE_EXAMPLE/$RIC_YAML_FILE_NAME_UPDATED" 2>&1 | tee -a "$RIC_INSTALLATION_STDOUT"
 cd "$PARENT_DIR"

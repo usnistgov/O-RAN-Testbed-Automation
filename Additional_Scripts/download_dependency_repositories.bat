@@ -40,7 +40,7 @@ cd "5G_Core_Network" >nul 2>&1
 if not errorlevel 1 (
     git clone https://github.com/open5gs/open5gs.git
     cd "open5gs"
-    git checkout 0ad773687daf353e65a965b4164f3dd7f28ff99a
+    git checkout 0c6d13601a33dfea05f7f54126ebddf6bf93cef8
     cd ..\..
 ) else (
     echo ERROR: Failed to cd to 5G_Core_Network. Skipping clone.
@@ -62,7 +62,7 @@ cd "User_Equipment" >nul 2>&1
 if not errorlevel 1 (
     git clone https://github.com/srsran/srsRAN_4G.git
     cd "srsRAN_4G"
-    git checkout 6bcbd9e5bf8686aa7085202cd847c5ddd64a9c16
+    git checkout 9d2aac7dcbc65f3bce8b9f1dd77a6fe631fd477a
     cd ..\..
 ) else (
     echo ERROR: Failed to cd to User_Equipment. Skipping clone.
@@ -86,7 +86,7 @@ cd "User_Equipment" >nul 2>&1
 if not errorlevel 1 (
     git clone https://github.com/zeromq/czmq.git
     cd "czmq"
-    git checkout b669c7eb60cb8f587071ac6ece7cd68d30ac4017
+    git checkout 549762f7d003ed881d0c528ce097d0115ca90c2f
     cd ..\..
 ) else (
     echo ERROR: Failed to cd to User_Equipment. Skipping clone.
@@ -98,7 +98,7 @@ cd "Next_Generation_Node_B" >nul 2>&1
 if not errorlevel 1 (
     git clone https://gitlab.com/ocudu/ocudu.git
     cd "ocudu"
-    git checkout 9c8ba5a16c0db5c96705d9f1c468eaff0fbf7e20
+    git checkout 07e5b7a83defcd87c59c8cfbe4dff524bfb1fc9d
     cd ..\..
 ) else (
     echo ERROR: Failed to cd to Next_Generation_Node_B. Skipping clone.
@@ -110,7 +110,7 @@ cd "Next_Generation_Node_B" >nul 2>&1
 if not errorlevel 1 (
     git clone https://gitlab.com/ocudu/ocudu_elements/ocudu_oran_apps/ocudu_o1_adapter.git
     cd "ocudu_o1_adapter"
-    git checkout 1d4517c065442a69a00d4174ee75d59a14e1010c
+    git checkout 399447217dbe24a7416f293051f836f10f7df110
     cd ..\..
 ) else (
     echo ERROR: Failed to cd to Next_Generation_Node_B. Skipping clone.
@@ -122,7 +122,7 @@ cd "Next_Generation_Node_B" >nul 2>&1
 if not errorlevel 1 (
     git clone https://gitlab.com/ocudu/ocudu_elements/ocudu_oran_apps/ocudu_netconf.git
     cd "ocudu_netconf"
-    git checkout fe717ab2820bc9ebf8321291a4e5d7434894a0d2
+    git checkout 9a000bb89e3ed268724f167feed09a3c6f102c01
     cd ..\..
 ) else (
     echo ERROR: Failed to cd to Next_Generation_Node_B. Skipping clone.
@@ -134,7 +134,7 @@ mklink /D czmq ..\User_Equipment\czmq
 if not exist zmq_channel_emulator mkdir zmq_channel_emulator
 cd zmq_channel_emulator
 if not exist "multi_ue_scenario.grc" (
-    curl -L --fail --silent --show-error -o multi_ue_scenario.grc https://gitlab.com/ocudu/ocudu_docs/-/raw/34cda760023331162d7e15424424442e4af2dfe8/docs/tutorials/srsue/assets/multi_ue_scenario.grc
+    curl -L --fail --silent --show-error -o multi_ue_scenario.grc https://gitlab.com/ocudu/ocudu_docs/-/raw/327b6d143fc7172024a7d0fd1092c89da2777812/docs/tutorials/srsue/assets/multi_ue_scenario.grc
     if errorlevel 1 (
         echo ERROR: Failed to download multi_ue_scenario.grc
         exit /b 1
@@ -233,7 +233,7 @@ cd "RAN_Intelligent_Controllers\Near-Real-Time-RIC\xApps" >nul 2>&1
 if not errorlevel 1 (
     git clone https://gerrit.o-ran-sc.org/r/ric-app/ad-cell.git
     cd "ad-cell"
-    git checkout f1338a030f6c2c5a6ab2a970c0fe964c92aafa8f
+    git checkout f1e993874c3a7381fdd7d224b381e0d3cf41eff1
     cd ..\..\..\..
 ) else (
     echo ERROR: Failed to cd to RAN_Intelligent_Controllers\Near-Real-Time-RIC\xApps. Skipping clone.
@@ -342,7 +342,7 @@ cd "RAN_Intelligent_Controllers\Non-Real-Time-RIC\dep\smo-install" >nul 2>&1
 if not errorlevel 1 (
     git clone https://github.com/onap/multicloud-k8s.git
     cd "multicloud-k8s"
-    git checkout f76da968efe25ee14e8b5b43d3e526eab50497cc
+    git checkout ef767162cfe05fdb5381d29ea1d0f15603dd98e2
     cd ..\..\..\..\..
 ) else (
     echo ERROR: Failed to cd to RAN_Intelligent_Controllers\Non-Real-Time-RIC\dep\smo-install. Skipping clone.
@@ -354,7 +354,7 @@ cd "RAN_Intelligent_Controllers\Non-Real-Time-RIC\dep\smo-install" >nul 2>&1
 if not errorlevel 1 (
     git clone https://gerrit.onap.org/r/oom.git
     cd "onap_oom"
-    git checkout bb650a828c4f78dbbe596b5b1145fd92d14058ce
+    git checkout 62c68220e3a4053a8aabc2e1906cf1914f31d75b
     cd ..\..\..\..\..
 ) else (
     echo ERROR: Failed to cd to RAN_Intelligent_Controllers\Non-Real-Time-RIC\dep\smo-install. Skipping clone.
@@ -382,7 +382,7 @@ if not exist "OpenAirInterface_Testbed\5G_Core_Network\open5gs" (
     if not errorlevel 1 (
         git clone https://github.com/open5gs/open5gs.git
         cd "open5gs"
-        git checkout 0ad773687daf353e65a965b4164f3dd7f28ff99a
+        git checkout 0c6d13601a33dfea05f7f54126ebddf6bf93cef8
         cd ..\..\..
     ) else (
         echo ERROR: Failed to cd to OpenAirInterface_Testbed\5G_Core_Network. Skipping clone.
@@ -405,7 +405,7 @@ cd "OpenAirInterface_Testbed\User_Equipment" >nul 2>&1
 if not errorlevel 1 (
     git clone https://github.com/duranta-project/openairinterface5g.git
     cd "openairinterface5g"
-    git checkout ceccfc8ffa4340d5bdc08a9fc84d2e6ab3f9472c
+    git checkout 62a0a27fb4172bf314f7e32a840c1b32b765bc43
     cd ..\..\..
 ) else (
     echo ERROR: Failed to cd to OpenAirInterface_Testbed\User_Equipment. Skipping clone.
@@ -433,7 +433,7 @@ cd "OpenAirInterface_Testbed\RAN_Intelligent_Controllers\Flexible-RIC" >nul 2>&1
 if not errorlevel 1 (
     git clone https://github.com/swig/swig.git
     cd "swig"
-    git checkout 5872e9b4176cf59ce4e31b010c29a4cebf32960f
+    git checkout 77323a0f07562b7d90d36181697a72a909b9519a
     cd ..\..\..\..
 ) else (
     echo ERROR: Failed to cd to OpenAirInterface_Testbed\RAN_Intelligent_Controllers\Flexible-RIC. Skipping clone.
@@ -445,7 +445,7 @@ cd "OpenAirInterface_Testbed\RAN_Intelligent_Controllers\Flexible-RIC" >nul 2>&1
 if not errorlevel 1 (
     git clone https://github.com/duranta-project/flexric.git
     cd "flexric"
-    git checkout ef6d722f22191eea74089966983da1f5ec1fedd4
+    git checkout fbd9859e79ebbcda5b82729dfc0d1836463004b5
     cd ..\..\..\..
 ) else (
     echo ERROR: Failed to cd to OpenAirInterface_Testbed\RAN_Intelligent_Controllers\Flexible-RIC. Skipping clone.

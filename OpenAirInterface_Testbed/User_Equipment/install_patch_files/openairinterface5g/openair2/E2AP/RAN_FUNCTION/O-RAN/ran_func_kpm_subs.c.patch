@@ -1,0 +1,93 @@
+diff --git a/openair2/E2AP/RAN_FUNCTION/O-RAN/ran_func_kpm_subs.c b/openair2/E2AP/RAN_FUNCTION/O-RAN/ran_func_kpm_subs.c
+index d01a8895d8..ae227c5f07 100644
+--- a/openair2/E2AP/RAN_FUNCTION/O-RAN/ran_func_kpm_subs.c
++++ b/openair2/E2AP/RAN_FUNCTION/O-RAN/ran_func_kpm_subs.c
+@@ -6,8 +6,10 @@
+ #include "openair2/LAYER2/NR_MAC_gNB/nr_mac_gNB.h"
+ 
+ #include <search.h>
++#include <inttypes.h>
+ 
+ #include "openair2/RRC/NR/rrc_gNB_UE_context.h"
++#include "openair2/RRC/NR/rrc_cell_management.h"
+ 
+ e2_node_level_stats_t cp_node_level_stats(const e2_node_level_stats_t *src)
+ {
+@@ -107,12 +109,12 @@ static meas_record_lst_t fill_L1M_SS_RSRP(const label_info_lst_t label,
+     return meas_record;
+   }
+ 
+-  if (*label.distBinX > NR_KPM_SS_RSRP_NB_LEVELS - 1) {
+-    printf("[E2 AGENT][E2SM-KPM] L1M.SS-RSRP: distBinX %u out of range [0..127], reporting NO_VALUE\n", *label.distBinX);
++  if (*label.distBinX < 1 || *label.distBinX > NR_KPM_SS_RSRP_NB_LEVELS) {
++    printf("[E2 AGENT][E2SM-KPM] L1M.SS-RSRP: distBinX %u out of range [1..128], reporting NO_VALUE\n", *label.distBinX);
+     meas_record.value = NO_VALUE_MEAS_VALUE;
+     return meas_record;
+   }
+-  const uint32_t bin = *label.distBinX;
++  const uint32_t bin = *label.distBinX - 1;
+ 
+   const NR_du_stats_t* du_stats = &nr_mac_get_cell_by_idx(RC.nrmac[0], 0)->du_stats;
+ 
+@@ -140,7 +142,7 @@ static meas_record_lst_t fill_L1M_SS_RSRP(const label_info_lst_t label,
+ /* MR.NRScSSSINR — 3GPP TS 28.552 - section 5.1.1.32 */
+ static meas_record_lst_t fill_MR_NRScSSSINR(const label_info_lst_t label,
+                                             __attribute__((unused)) uint32_t gran_period_ms,
+-                                            __attribute__((unused)) cudu_ue_info_pair_t ue_info,
++                                            cudu_ue_info_pair_t ue_info,
+                                             __attribute__((unused)) const size_t ue_idx,
+                                             __attribute__((unused)) e2_node_level_stats_t* node_stats)
+ {
+@@ -160,8 +162,51 @@ static meas_record_lst_t fill_MR_NRScSSSINR(const label_info_lst_t label,
+   }
+   const uint32_t bin = *label.distBinX;
+ 
++  if (ue_info.cell_global_id == NULL) {
++    nr_rrc_cell_container_t *selected_cell = NULL;
++    nr_rrc_cell_container_t *cell = NULL;
++    RB_FOREACH(cell, rrc_cell_tree, &RC.nrrrc[0]->cells) {
++      if (selected_cell != NULL) {
++        meas_record.value = NO_VALUE_MEAS_VALUE;
++        return meas_record;
++      }
++      selected_cell = cell;
++    }
++    if (selected_cell == NULL) {
++      meas_record.value = NO_VALUE_MEAS_VALUE;
++      return meas_record;
++    }
++    meas_record.value = INTEGER_MEAS_VALUE;
++    meas_record.int_val = selected_cell->ss_sinr_dist[bin];
++    return meas_record;
++  }
++  if (ue_info.cell_global_id->type != NR_CGI_RAT_TYPE) {
++    printf("[E2 AGENT][E2SM-KPM] MR.NRScSSSINR requires an NR CGI, reporting NO_VALUE\n");
++    meas_record.value = NO_VALUE_MEAS_VALUE;
++    return meas_record;
++  }
++
++  const nr_cgi_t *nr_cgi = &ue_info.cell_global_id->nr_cgi;
++  nr_rrc_cell_container_t *cell = get_cell_by_cell_id(&RC.nrrrc[0]->cells, nr_cgi->nr_cell_id);
++  if (cell == NULL) {
++    printf("[E2 AGENT][E2SM-KPM] MR.NRScSSSINR: NR Cell ID %" PRIu64 " is not registered, reporting NO_VALUE\n",
++           (uint64_t)nr_cgi->nr_cell_id);
++    meas_record.value = NO_VALUE_MEAS_VALUE;
++    return meas_record;
++  }
++  const plmn_id_t *cell_plmn = &cell->info.plmn;
++  const e2sm_plmn_t *requested_plmn = &nr_cgi->plmn_id;
++  if (cell_plmn->mcc != requested_plmn->mcc || cell_plmn->mnc != requested_plmn->mnc
++      || cell_plmn->mnc_digit_length != requested_plmn->mnc_digit_len) {
++    printf("[E2 AGENT][E2SM-KPM] MR.NRScSSSINR: NR CGI PLMN does not match NR Cell ID %" PRIu64
++           ", reporting NO_VALUE\n",
++           (uint64_t)nr_cgi->nr_cell_id);
++    meas_record.value = NO_VALUE_MEAS_VALUE;
++    return meas_record;
++  }
++
+   meas_record.value = INTEGER_MEAS_VALUE;
+-  meas_record.int_val = RC.nrrrc[0]->ss_sinr_cell_dist[bin];
++  meas_record.int_val = cell->ss_sinr_dist[bin];
+   return meas_record;
+ }
+ 

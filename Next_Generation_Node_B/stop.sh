@@ -39,46 +39,97 @@ cd "$SCRIPT_DIR"
 
 USE_ZMQ_CHANNEL_EMULATOR=true
 
-# Check if the gNodeB is already stopped
-IS_RUNNING=$(./is_running.sh)
-if echo "$IS_RUNNING" | grep -q "gNodeB: NOT_RUNNING" && ([ "$USE_ZMQ_CHANNEL_EMULATOR" != "true" ] || echo "$IS_RUNNING" | grep -q "ZeroMQ Channel Emulator: NOT_RUNNING"); then
-    echo "$IS_RUNNING"
-    exit 0
+SELECTOR=""
+if [ "$#" -gt 1 ]; then
+    echo "Usage: $0 [gnb|cu|du<number>|<number>]"
+    exit 1
+elif [ "$#" -eq 1 ]; then
+    SELECTOR="$1"
 fi
 
-if command -v docker &>/dev/null; then
-    # Check if the grafana container is running
+DU_NUMBER=""
+if [[ "$SELECTOR" =~ ^[1-9][0-9]*$ ]]; then
+    DU_NUMBER="$SELECTOR"
+    SELECTOR="du$DU_NUMBER"
+elif [[ "$SELECTOR" =~ ^du[1-9][0-9]*$ ]]; then
+    DU_NUMBER="${SELECTOR:2}"
+elif [ -n "$SELECTOR" ] && [ "$SELECTOR" != "gnb" ] && [ "$SELECTOR" != "cu" ]; then
+    echo "Usage: $0 [gnb|cu|du<number>|<number>]"
+    exit 1
+fi
+
+if [ -z "$SELECTOR" ] && command -v docker &>/dev/null; then
     if docker ps --format '{{.Names}}' 2>/dev/null | grep -Eq "^ocudu-grafana$" || sudo docker ps --format '{{.Names}}' 2>/dev/null | grep -Eq "^ocudu-grafana$"; then
         ./stop_grafana_webui.sh
     fi
 fi
 
-if pgrep -f "[s]rc/o1_adapter" >/dev/null || (command -v docker &>/dev/null && (docker ps --format '{{.Names}}' 2>/dev/null | grep -Eq "^ocudu_netconf$" || sudo docker ps --format '{{.Names}}' 2>/dev/null | grep -Eq "^ocudu_netconf$")); then
+STOP_O1_ADAPTER=false
+if [[ -z "$SELECTOR" ]]; then
+    if pgrep -f "[s]rc/o1_adapter" >/dev/null; then
+        STOP_O1_ADAPTER=true
+    elif command -v docker &>/dev/null; then
+        if docker ps --format '{{.Names}}' 2>/dev/null | grep -Eq '^ocudu_netconf$' || sudo docker ps --format '{{.Names}}' 2>/dev/null | grep -Eq '^ocudu_netconf$'; then
+            STOP_O1_ADAPTER=true
+        fi
+    fi
+fi
+if $STOP_O1_ADAPTER; then
     echo "Stopping O1 Adapter..."
     ./additional_scripts/stop_o1_adapter.sh
 fi
 
-# Send a graceful shutdown signal to the gNodeB process
-sudo pkill -f "[g]nb" >/dev/null 2>&1
-sudo pkill -f "[z]mq_channel_emulator\.py" >/dev/null 2>&1
+if [ -z "$SELECTOR" ]; then
+    sudo pkill -x gnb >/dev/null 2>&1
+    sudo pkill -x ocu >/dev/null 2>&1
+    sudo pkill -x odu >/dev/null 2>&1
+    if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
+        sudo ./install_scripts/stop_zmq_channel_emulator.sh
+    fi
+elif [ "$SELECTOR" = "gnb" ]; then
+    sudo pkill -x gnb >/dev/null 2>&1
+elif [ "$SELECTOR" = "cu" ]; then
+    sudo pkill -x ocu >/dev/null 2>&1
+else
+    sudo pkill -f "[o]du.*configs/split_du${DU_NUMBER}\.yaml" >/dev/null 2>&1
+fi
 
-# Wait for the process to terminate gracefully
 COUNT=0
 MAX_COUNT=5
 sleep 1
-while [ $COUNT -lt $MAX_COUNT ]; do
+while [ "$COUNT" -lt "$MAX_COUNT" ]; do
     IS_RUNNING=$(./is_running.sh)
-    if echo "$IS_RUNNING" | grep -q "gNodeB: NOT_RUNNING" && ([ "$USE_ZMQ_CHANNEL_EMULATOR" != "true" ] || echo "$IS_RUNNING" | grep -q "ZeroMQ Channel Emulator: NOT_RUNNING"); then
-        echo "The gNodeB has stopped gracefully."
-        ./is_running.sh
-        exit 0
+    STOPPED=false
+    if [ -z "$SELECTOR" ]; then
+        if echo "$IS_RUNNING" | grep -q "gNodeB: NOT_RUNNING" && { [ "$USE_ZMQ_CHANNEL_EMULATOR" != "true" ] || echo "$IS_RUNNING" | grep -q "ZeroMQ Channel Emulator: NOT_RUNNING"; }; then
+            STOPPED=true
+        fi
+    elif ! echo "$IS_RUNNING" | grep -Eq "(^|[ (])${SELECTOR}([ )]|$)"; then
+        STOPPED=true
+    fi
+
+    if [ "$STOPPED" = "true" ]; then
+        break
     fi
     COUNT=$((COUNT + 1))
     echo "$IS_RUNNING [$((MAX_COUNT - COUNT + 1))]"
     sleep 2
 done
 
-# If the process is still running after 20 seconds, send a forceful kill signal
-echo "The gNodeB did not stop in time, sending forceful kill signal..."
-sudo pkill -9 -f "[g]nb" >/dev/null 2>&1
-sudo pkill -9 -f "[z]mq_channel_emulator\.py" >/dev/null 2>&1
+if [ "$STOPPED" != "true" ]; then
+    if [ -z "$SELECTOR" ]; then
+        echo "The gNodeB did not stop in time, sending forceful kill signal..."
+        sudo pkill -9 -x gnb >/dev/null 2>&1
+        sudo pkill -9 -x ocu >/dev/null 2>&1
+        sudo pkill -9 -x odu >/dev/null 2>&1
+    elif [ "$SELECTOR" = "gnb" ]; then
+        sudo pkill -9 -x gnb >/dev/null 2>&1
+    elif [ "$SELECTOR" = "cu" ]; then
+        sudo pkill -9 -x ocu >/dev/null 2>&1
+    else
+        sudo pkill -9 -f "[o]du.*configs/split_du${DU_NUMBER}\.yaml" >/dev/null 2>&1
+    fi
+fi
+
+stty sane || true
+./is_running.sh

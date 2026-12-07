@@ -28,28 +28,52 @@
 # damage to property. The software developed by NIST employees is not subject to
 # copyright protection within the United States.
 
-APTVARS="NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive"
-if ! command -v realpath &>/dev/null; then
-    echo "Package \"coreutils\" not found, installing..."
-    sudo env $APTVARS apt-get install -y coreutils
-fi
-
 SCRIPT_DIR=$(dirname "$(realpath "$0")")
 cd "$SCRIPT_DIR"
 
-echo "Checking status of User Equipment..."
-cd User_Equipment
-./is_running.sh
-cd ..
+PROCESS_SNAPSHOT=$(ps -eo args=)
+
+SRSRAN_UE_NUMBERS=$(printf '%s\n' "$PROCESS_SNAPSHOT" | grep 'srsue --config_file' | sed -n 's/.*ip netns exec \(ue[0-9][0-9]*\).*/\1/p' | sort -Vu | paste -sd ' ' -)
+if [ -n "$SRSRAN_UE_NUMBERS" ]; then
+    echo "User Equipment (srsRAN_4G): RUNNING ($SRSRAN_UE_NUMBERS)"
+elif printf '%s\n' "$PROCESS_SNAPSHOT" | grep -Eq '(^|/)srsue([[:space:]]|$)'; then
+    echo "User Equipment (srsRAN_4G): RUNNING"
+else
+    echo "User Equipment (srsRAN_4G): NOT_RUNNING"
+fi
+
+DURANTA_UE_NUMBERS=$(printf '%s\n' "$PROCESS_SNAPSHOT" | grep 'nr-uesoftmodem' | sed -n 's/.*ip netns exec \(ue[0-9][0-9]*\).*/\1/p' | sort -Vu | paste -sd ' ' -)
+if [ -n "$DURANTA_UE_NUMBERS" ]; then
+    echo "User Equipment (Duranta): RUNNING ($DURANTA_UE_NUMBERS)"
+elif printf '%s\n' "$PROCESS_SNAPSHOT" | grep -Eq '(^|/)nr-uesoftmodem([[:space:]]|$)'; then
+    echo "User Equipment (Duranta): RUNNING"
+else
+    echo "User Equipment (Duranta): NOT_RUNNING"
+fi
 
 echo
-echo "Checking status of gNodeB..."
-cd Next_Generation_Node_B
-./is_running.sh
-cd ..
+OCUDU_STATUS=$(GNB_STATUS_ONLY=true "$SCRIPT_DIR/Next_Generation_Node_B/is_running.sh" 2>/dev/null | grep '^gNodeB:' | tail -n 1)
+OCUDU_STATUS=${OCUDU_STATUS#gNodeB: }
+echo "gNodeB (OCUDU): ${OCUDU_STATUS:-NOT_RUNNING}"
+
+DURANTA_STATUS=$("$SCRIPT_DIR/OpenAirInterface_Testbed/Next_Generation_Node_B/is_running.sh" 2>/dev/null | grep '^gNodeB:' | tail -n 1)
+DURANTA_STATUS=${DURANTA_STATUS#gNodeB: }
+echo "gNodeB (Duranta): ${DURANTA_STATUS:-NOT_RUNNING}"
 
 echo
-echo "Checking status of 5G Core components..."
-cd 5G_Core_Network
-./is_running.sh
-cd ..
+if command -v kubectl >/dev/null 2>&1 &&
+    kubectl get pods -n ricplt --request-timeout=2s --no-headers 2>/dev/null | grep -Eq 'e2term.*[[:space:]]Running([[:space:]]|$)'; then
+    echo "Near-RT RIC (O-RAN SC): RUNNING"
+else
+    echo "Near-RT RIC (O-RAN SC): NOT_RUNNING"
+fi
+
+if printf '%s\n' "$PROCESS_SNAPSHOT" | grep -Eq '(^|/)nearRT-RIC([[:space:]]|$)'; then
+    echo "Near-RT RIC (FlexRIC): RUNNING"
+else
+    echo "Near-RT RIC (FlexRIC): NOT_RUNNING"
+fi
+
+echo
+CORE_STATUS=$("$SCRIPT_DIR/5G_Core_Network/is_running.sh" 2>/dev/null)
+echo "${CORE_STATUS:-5G Core: NOT_RUNNING}"

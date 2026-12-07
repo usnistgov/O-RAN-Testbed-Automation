@@ -1,0 +1,52 @@
+diff --git a/rapp-sample-ics-producer/Artifacts/Deployment/HELM/ics-producer/templates/producer-deployment.yaml b/rapp-sample-ics-producer/Artifacts/Deployment/HELM/ics-producer/templates/producer-deployment.yaml
+--- a/rapp-sample-ics-producer/Artifacts/Deployment/HELM/ics-producer/templates/producer-deployment.yaml
++++ b/rapp-sample-ics-producer/Artifacts/Deployment/HELM/ics-producer/templates/producer-deployment.yaml
+@@ -36,6 +36,5 @@
+         image: "{{ .Values.producer.image.repository }}:{{ .Values.producer.image.tag }}"
+         ports:
+         - containerPort: {{ .Values.producer.service.port }}
+-        env:
+-        - name: KAFKA_SERVERS
+-          value: "{{ .Values.kafka.host }}:{{ .Values.kafka.port }}"
++{{ include "sample-ics.kafka-container" . | indent 8 }}
++{{ include "sample-ics.kafka-volumes" . | indent 6 }}
+diff --git a/rapp-sample-ics-producer/Artifacts/Deployment/HELM/ics-producer/templates/producer-service.yaml b/rapp-sample-ics-producer/Artifacts/Deployment/HELM/ics-producer/templates/producer-service.yaml
+--- a/rapp-sample-ics-producer/Artifacts/Deployment/HELM/ics-producer/templates/producer-service.yaml
++++ b/rapp-sample-ics-producer/Artifacts/Deployment/HELM/ics-producer/templates/producer-service.yaml
+@@ -23,9 +23,8 @@
+   name: {{ .Values.producer.name }}
+ spec:
+-  type: NodePort
++  type: ClusterIP
+   ports:
+     - port: {{ .Values.producer.service.port }}
+       targetPort: {{ .Values.producer.service.port }}
+-      nodePort: {{ .Values.producer.service.nodePort }}
+   selector:
+     app: {{ .Values.producer.name }}
+diff --git a/rapp-sample-ics-consumer/Artifacts/Deployment/HELM/ics-consumer/templates/consumer-deployment.yaml b/rapp-sample-ics-consumer/Artifacts/Deployment/HELM/ics-consumer/templates/consumer-deployment.yaml
+--- a/rapp-sample-ics-consumer/Artifacts/Deployment/HELM/ics-consumer/templates/consumer-deployment.yaml
++++ b/rapp-sample-ics-consumer/Artifacts/Deployment/HELM/ics-consumer/templates/consumer-deployment.yaml
+@@ -36,6 +36,5 @@
+         image: "{{ .Values.consumer.image.repository }}:{{ .Values.consumer.image.tag }}"
+         ports:
+         - containerPort: {{ .Values.consumer.service.port }}
+-        env:
+-        - name: KAFKA_SERVERS
+-          value: "{{ .Values.kafka.host }}:{{ .Values.kafka.port }}"
++{{ include "sample-ics.kafka-container" . | indent 8 }}
++{{ include "sample-ics.kafka-volumes" . | indent 6 }}
+diff --git a/rapp-sample-ics-consumer/Artifacts/Deployment/HELM/ics-consumer/templates/consumer-service.yaml b/rapp-sample-ics-consumer/Artifacts/Deployment/HELM/ics-consumer/templates/consumer-service.yaml
+--- a/rapp-sample-ics-consumer/Artifacts/Deployment/HELM/ics-consumer/templates/consumer-service.yaml
++++ b/rapp-sample-ics-consumer/Artifacts/Deployment/HELM/ics-consumer/templates/consumer-service.yaml
+@@ -23,9 +23,8 @@
+   name: {{ .Values.consumer.name }}
+ spec:
+-  type: NodePort
++  type: ClusterIP
+   ports:
+     - port: {{ .Values.consumer.service.port }}
+       targetPort: {{ .Values.consumer.service.port }}
+-      nodePort: {{ .Values.consumer.service.nodePort }}
+   selector:
+     app: {{ .Values.consumer.name }}

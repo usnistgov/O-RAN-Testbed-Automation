@@ -1,0 +1,24 @@
+diff --git a/src/ad_model.py b/src/ad_model.py
+index 14c4dcf..f926071 100644
+--- a/src/ad_model.py
++++ b/src/ad_model.py
+@@ -99,10 +99,16 @@ class CAUSE(object):
+         sample.index = range(len(sample))
+         for i in range(len(sample)):
+             if sample.iloc[i]['Anomaly'] == 1:
+-                query = """select * from {} where "{}" = \'{}\' and time<now() and time>now()-20s""".format(db.meas, db.ue, sample.iloc[i][db.ue])
++                query = (f'from(bucket: "{db.bucket}") |> range(start: -20s) '
++                         f'|> filter(fn: (r) => r._measurement == "{db.meas}") '
++                         '|> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")')
+                 normal = db.query(query)
+-                if normal:
+-                    normal = normal[db.meas][[db.thpt, db.rsrp, db.rsrq]]
++                if isinstance(normal, dict):
++                    normal = normal.get(db.meas)
++                elif normal is not None and not normal.empty:
++                    normal = normal.loc[normal[db.ue] == sample.iloc[i][db.ue]]
++                if normal is not None and not normal.empty:
++                    normal = normal[[db.thpt, db.rsrp, db.rsrq]]
+                     deg = self.find(sample.loc[i, :], normal.max(), db, threshold)
+                     if deg:
+                         sample.loc[i, 'Degradation'] = deg

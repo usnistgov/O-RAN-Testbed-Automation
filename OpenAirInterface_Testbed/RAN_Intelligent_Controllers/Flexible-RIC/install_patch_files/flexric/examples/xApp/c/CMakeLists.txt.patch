@@ -1,0 +1,8 @@
+diff --git a/examples/xApp/c/CMakeLists.txt b/examples/xApp/c/CMakeLists.txt
+index f5abd7c6..318ee142 100644
+--- a/examples/xApp/c/CMakeLists.txt
++++ b/examples/xApp/c/CMakeLists.txt
+@@ -10,2 +10,3 @@ add_subdirectory(tc)
+ add_subdirectory(kpm_rc)
++add_subdirectory(handover)
+ add_subdirectory(orange)

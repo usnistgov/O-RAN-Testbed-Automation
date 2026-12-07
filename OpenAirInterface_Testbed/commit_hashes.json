@@ -1,6 +1,6 @@
 {
-  "https://github.com/duranta-project/openairinterface5g.git": ["", "ceccfc8ffa4340d5bdc08a9fc84d2e6ab3f9472c"],
+  "https://github.com/duranta-project/openairinterface5g.git": ["", "62a0a27fb4172bf314f7e32a840c1b32b765bc43"],
   "https://gitlab.eurecom.fr/oai/o1-adapter.git": ["main", "08f208b2936a6558aa0b30d65faac9d642883ed5"],
-  "https://github.com/swig/swig.git": ["master", "5872e9b4176cf59ce4e31b010c29a4cebf32960f"],
-  "https://github.com/duranta-project/flexric.git": ["dev", "ef6d722f22191eea74089966983da1f5ec1fedd4"]
+  "https://github.com/swig/swig.git": ["release-4.1", "77323a0f07562b7d90d36181697a72a909b9519a"],
+  "https://github.com/duranta-project/flexric.git": ["dev", "fbd9859e79ebbcda5b82729dfc0d1836463004b5"]
 }

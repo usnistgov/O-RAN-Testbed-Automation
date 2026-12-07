@@ -1,0 +1,177 @@
+diff --git a/openair2/F1AP/f1ap_ids.c b/openair2/F1AP/f1ap_ids.c
+index a956572699..d062054dfb 100644
+--- a/openair2/F1AP/f1ap_ids.c
++++ b/openair2/F1AP/f1ap_ids.c
+@@ -133,12 +133,25 @@ bool du_exists_f1_ue_data(uint32_t ue_id)
+   return ret == HASH_TABLE_OK;
+ }
+ 
+-f1_ue_data_t du_get_f1_ue_data(uint32_t ue_id)
++bool du_try_get_f1_ue_data(uint32_t ue_id, f1_ue_data_t *out)
+ {
++  DevAssert(out != NULL);
+   pthread_mutex_lock(&du2cu_mutex);
+   DevAssert(du2cu_ue_mapping.nodes != NULL);
+-  f1_ue_data_t ued = *get_hashtable_data(&du2cu_ue_mapping, ue_id);
++  void *data = NULL;
++  hashtable_rc_t ret = hashtable_get(&du2cu_ue_mapping, ue_id, &data);
++  bool found = ret == HASH_TABLE_OK && data != NULL;
++  if (found)
++    *out = *(f1_ue_data_t *)data;
+   pthread_mutex_unlock(&du2cu_mutex);
++  return found;
++}
++
++f1_ue_data_t du_get_f1_ue_data(uint32_t ue_id)
++{
++  f1_ue_data_t ued;
++  bool found = du_try_get_f1_ue_data(ue_id, &ued);
++  AssertFatal(found, "element for ue_id %u not found\n", ue_id);
+   return ued;
+ }
+ 
+diff --git a/openair2/F1AP/f1ap_ids.h b/openair2/F1AP/f1ap_ids.h
+index 4d20322507..db28ea763d 100644
+--- a/openair2/F1AP/f1ap_ids.h
++++ b/openair2/F1AP/f1ap_ids.h
+@@ -30,6 +30,7 @@ bool cu_remove_f1_ue_data(uint32_t ue_id);
+ void du_init_f1_ue_data(void);
+ bool du_add_f1_ue_data(uint32_t ue_id, const f1_ue_data_t *data);
+ bool du_exists_f1_ue_data(uint32_t ue_id);
++bool du_try_get_f1_ue_data(uint32_t ue_id, f1_ue_data_t *out);
+ f1_ue_data_t du_get_f1_ue_data(uint32_t ue_id);
+ bool du_remove_f1_ue_data(uint32_t ue_id);
+ 
+diff --git a/openair2/F1AP/f1ap_ids_test.c b/openair2/F1AP/f1ap_ids_test.c
+index 4a32cdfbfc..82d76f50fb 100644
+--- a/openair2/F1AP/f1ap_ids_test.c
++++ b/openair2/F1AP/f1ap_ids_test.c
+@@ -5,6 +5,7 @@
+ #include <stdio.h>
+ #include <stdint.h>
+ #include <stddef.h>
++#include <pthread.h>
+ #include "common/utils/assertions.h"
+ #include "f1ap_ids.h"
+ 
+@@ -21,6 +22,80 @@ void du_data_test()
+   DevAssert(exists);
+   f1_ue_data_t rdata = du_get_f1_ue_data(rnti);
+   DevAssert(rdata.secondary_ue == data.secondary_ue);
++  rdata.secondary_ue = 0;
++  ret = du_try_get_f1_ue_data(rnti, &rdata);
++  DevAssert(ret && rdata.secondary_ue == data.secondary_ue);
++  ret = du_remove_f1_ue_data(rnti);
++  DevAssert(ret);
++  rdata.secondary_ue = 123;
++  ret = du_try_get_f1_ue_data(rnti, &rdata);
++  DevAssert(!ret && rdata.secondary_ue == 123);
++}
++
++typedef struct {
++  pthread_barrier_t start;
++} du_lookup_race_t;
++
++static const f1_ue_data_t lookup_values[2] = {
++    {.secondary_ue = 101, .e1_assoc_id = 201, .du_assoc_id = 301},
++    {.secondary_ue = 102, .e1_assoc_id = 202, .du_assoc_id = 302},
++};
++
++static void *du_lookup_writer(void *arg)
++{
++  du_lookup_race_t *race = arg;
++  pthread_barrier_wait(&race->start);
++  for (int i = 0; i < 50000; ++i) {
++    bool added = du_add_f1_ue_data(14, &lookup_values[i & 1]);
++    DevAssert(added);
++    bool removed = du_remove_f1_ue_data(14);
++    DevAssert(removed);
++  }
++  return NULL;
++}
++
++static void *du_lookup_reader(void *arg)
++{
++  du_lookup_race_t *race = arg;
++  pthread_barrier_wait(&race->start);
++  for (int i = 0; i < 50000; ++i) {
++    f1_ue_data_t value;
++    if (!du_try_get_f1_ue_data(14, &value))
++      continue;
++    bool first = value.secondary_ue == lookup_values[0].secondary_ue
++                 && value.e1_assoc_id == lookup_values[0].e1_assoc_id
++                 && value.du_assoc_id == lookup_values[0].du_assoc_id;
++    bool second = value.secondary_ue == lookup_values[1].secondary_ue
++                  && value.e1_assoc_id == lookup_values[1].e1_assoc_id
++                  && value.du_assoc_id == lookup_values[1].du_assoc_id;
++    DevAssert(first || second);
++  }
++  return NULL;
++}
++
++void du_lookup_race_test()
++{
++  du_lookup_race_t race;
++  int result = pthread_barrier_init(&race.start, NULL, 3);
++  DevAssert(result == 0);
++  pthread_t writer, reader1, reader2;
++  result = pthread_create(&writer, NULL, du_lookup_writer, &race);
++  DevAssert(result == 0);
++  result = pthread_create(&reader1, NULL, du_lookup_reader, &race);
++  DevAssert(result == 0);
++  result = pthread_create(&reader2, NULL, du_lookup_reader, &race);
++  DevAssert(result == 0);
++  result = pthread_join(writer, NULL);
++  DevAssert(result == 0);
++  result = pthread_join(reader1, NULL);
++  DevAssert(result == 0);
++  result = pthread_join(reader2, NULL);
++  DevAssert(result == 0);
++  result = pthread_barrier_destroy(&race.start);
++  DevAssert(result == 0);
++  f1_ue_data_t value;
++  bool found = du_try_get_f1_ue_data(14, &value);
++  DevAssert(!found);
+ }
+ 
+ void cu_data_test()
+@@ -52,6 +127,7 @@ void cu_data_test()
+ int main()
+ {
+   du_data_test();
++  du_lookup_race_test();
+   cu_data_test();
+   return 0;
+ }
+diff --git a/openair2/LAYER2/NR_MAC_gNB/main.c b/openair2/LAYER2/NR_MAC_gNB/main.c
+index db740762fc..86cfb42df0 100644
+--- a/openair2/LAYER2/NR_MAC_gNB/main.c
++++ b/openair2/LAYER2/NR_MAC_gNB/main.c
+@@ -117,8 +117,8 @@ size_t dump_mac_stats(gNB_MAC_INST *gNB, const nr_cell_sched_t *cell, char *outp
+ 
+     const int pci = *cell->common_channels.ServingCellConfigCommon->physCellId;
+     output = st_append(output, end, "UE RNTI %04x PCI %d CellID %"PRIu64" CU-UE-ID ", UE->rnti, pci, cell->nr_cellid);
+-    if (du_exists_f1_ue_data(UE->rnti)) {
+-      f1_ue_data_t ued = du_get_f1_ue_data(UE->rnti);
++    f1_ue_data_t ued;
++    if (du_try_get_f1_ue_data(UE->rnti, &ued)) {
+       output = st_append(output, end, "%d", ued.secondary_ue);
+     } else {
+       output = st_append(output, end, "(none)");
+diff --git a/openair2/LAYER2/nr_rlc/nr_rlc_oai_api.c b/openair2/LAYER2/nr_rlc/nr_rlc_oai_api.c
+index dbb7ecec4e..0e9415f37f 100644
+--- a/openair2/LAYER2/nr_rlc/nr_rlc_oai_api.c
++++ b/openair2/LAYER2/nr_rlc/nr_rlc_oai_api.c
+@@ -457,7 +457,11 @@ rb_found:
+    * ID if in gNB, else use RNTI normally */
+   ctx.rntiMaybeUEid = ue->ue_id;
+   if (is_gnb) {
+-    f1_ue_data_t ue_data = du_get_f1_ue_data(ue->ue_id);
++    f1_ue_data_t ue_data;
++    if (!du_try_get_f1_ue_data(ue->ue_id, &ue_data)) {
++      LOG_W(RLC, "Dropping late SDU for DU UE %d without an F1 mapping\n", ue->ue_id);
++      return;
++    }
+     ctx.rntiMaybeUEid = ue_data.secondary_ue;
+   }
+ 

@@ -56,9 +56,7 @@ else
         sudo -v # Ensure sudo session is active
         sudo setsid --wait bash -c "exec stdbuf -oL -eL \"$SCRIPT_DIR/run_split_cu.sh\"" </dev/null >/dev/null 2>&1 &
         CU_PID=$!
-        if [ -t 0 ]; then
-            stty sane || true
-        fi
+        stty sane || true
     else
         echo "Waiting for the running CU to be ready..."
     fi
@@ -79,8 +77,6 @@ else
         fi
     done
 
-    if [ -t 0 ]; then
-        stty sane || true
-    fi
+    stty sane || true
     ./is_running.sh
 fi

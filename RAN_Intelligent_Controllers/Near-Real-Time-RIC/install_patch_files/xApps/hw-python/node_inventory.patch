@@ -1,0 +1,39 @@
+diff --git a/src/manager/SdlManager.py b/src/manager/SdlManager.py
+index 827e8f4..f79bece 100644
+--- a/src/manager/SdlManager.py
++++ b/src/manager/SdlManager.py
+@@ -29,12 +29,12 @@ class SdlManager(_BaseManager):
+         super().__init__(rmr_xapp)
+ 
+     def sdlGetGnbList(self):
+-        gnblist = self._rmr_xapp.sdl_find_and_get(self.__namespace, "GNB")
++        gnblist = [node.inventory_name for node in self._rmr_xapp.get_list_gnb_ids()]
+         self.logger.info("SdlManager.sdlGetGnbList:: Processed request: {}".format(json.dumps(gnblist)))
+ 
+     def sdlGetEnbList(self):
+-        enblist = self._rmr_xapp.sdl_find_and_get(self.__namespace, "ENB")
+-        self.logger.info("SdlManager.sdlGetGnbList:: Handler processed request: {}".format(json.dumps(enblist)))
++        enblist = [node.inventory_name for node in self._rmr_xapp.get_list_enb_ids()]
++        self.logger.info("SdlManager.sdlGetEnbList:: Handler processed request: {}".format(json.dumps(enblist)))
+ 
+ 
+ 
+diff --git a/src/manager/SubscriptionManager.py b/src/manager/SubscriptionManager.py
+index 53e3c02..8bcffdd 100644
+--- a/src/manager/SubscriptionManager.py
++++ b/src/manager/SubscriptionManager.py
+@@ -33,12 +33,12 @@ class SubscriptionManager(_BaseManager):
+         super().__init__(rmr_xapp)
+ 
+     def get_gnb_list(self):
+-        gnblist = self._rmr_xapp.get_list_gnb_ids()   # yet to come in library
++        gnblist = [node.inventory_name for node in self._rmr_xapp.get_list_gnb_ids()]
+         self.logger.info("SubscriptionManager.getGnbList:: Processed request: {}".format(json.dumps(gnblist)))
+         return gnblist
+ 
+     def get_enb_list(self):
+-        enblist = self._rmr_xapp.get_list_enb_ids()   # yet to come in library
++        enblist = [node.inventory_name for node in self._rmr_xapp.get_list_enb_ids()]
+         self.logger.info("SubscriptionManager.sdlGetGnbList:: Handler processed request: {}".format(json.dumps(enblist)))
+         return enblist
+ 

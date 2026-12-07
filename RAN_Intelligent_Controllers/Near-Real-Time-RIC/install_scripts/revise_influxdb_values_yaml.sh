@@ -122,7 +122,7 @@ sudo ./install_scripts/ensure_consistent_yq.sh
 INFLUXDB_VALUES_PATH="$PARENT_DIR/ric-dep/helm/influxdb/values.yaml"
 INFLUXDB_VALUES_PATH2="$PARENT_DIR/ric-dep/helm/3rdparty/influxdb/values.yaml"
 
-if [ ! -f "$PARENT_DIR/ric-dep/helm/influxdb/values.previous.yaml" ]; then
+if [ ! -s "$PARENT_DIR/ric-dep/helm/influxdb/values.previous.yaml" ]; then
     cp "$INFLUXDB_VALUES_PATH" "$PARENT_DIR/ric-dep/helm/influxdb/values.previous.yaml"
 fi
 
@@ -134,8 +134,8 @@ yq e '.persistence.size = "2Gi"' -i $INFLUXDB_VALUES_PATH
 yq e '.persistence.useExisting = true' -i $INFLUXDB_VALUES_PATH
 yq e '.persistence.name = "r4-influxdb-influxdb2"' -i $INFLUXDB_VALUES_PATH
 
-if [ ! -f "$PARENT_DIR/ric-dep/helm/3rdparty/influxdb/values.previous.yaml" ]; then
-    cp "$INFLUXDB_VALUES_PATH2" "$PARENT_DIR/ric-dep/helm/influxdb/values.previous.yaml"
+if [ ! -s "$PARENT_DIR/ric-dep/helm/3rdparty/influxdb/values.previous.yaml" ]; then
+    cp "$INFLUXDB_VALUES_PATH2" "$PARENT_DIR/ric-dep/helm/3rdparty/influxdb/values.previous.yaml"
 fi
 
 yq e '.fullnameOverride = "r4-influxdb-influxdb2"' -i $INFLUXDB_VALUES_PATH

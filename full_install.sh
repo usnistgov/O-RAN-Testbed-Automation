@@ -41,6 +41,16 @@ SCRIPT_DIR=$(dirname "$(realpath "$0")")
 cd "$SCRIPT_DIR"
 
 USE_FLEXRIC=false
+USE_DURANTA_UE=false
+
+UE_DIRECTORY="User_Equipment"
+UE_DISPLAY="srsRAN_4G"
+UE_BINARY="$UE_DIRECTORY/srsRAN_4G/build/srsue/src/srsue"
+if [ "$USE_DURANTA_UE" = "true" ]; then
+    UE_DIRECTORY="User_Equipment/OpenAirInterface_UE"
+    UE_DISPLAY="Duranta"
+    UE_BINARY="$UE_DIRECTORY/openairinterface5g/cmake_targets/ran_build/build/nr-uesoftmodem"
+fi
 
 # Loop over all arguments to set KEEP_EXISTING_INSTALLS based on -y or -n
 KEEP_EXISTING_INSTALLS=""
@@ -88,7 +98,7 @@ if [ "$KEEP_EXISTING_INSTALLS" != "y" ]; then
         fi
     fi
     echo " - 5G Core Network ($CORE_DISPLAY)"
-    echo " - User Equipment (srsRAN_4G)"
+    echo " - User Equipment ($UE_DISPLAY)"
     echo " - Next Generation Node B (OCUDU)"
     if [ "$USE_FLEXRIC" = "true" ]; then
         echo " - Near-Real-Time RAN Intelligent Controller (FlexRIC)"
@@ -115,7 +125,7 @@ if [ -f "Next_Generation_Node_B/ocudu/build/apps/gnb/gnb" ]; then
     GNODEB_INSTALLED=true
 fi
 UE_INSTALLED=false
-if [ -f "User_Equipment/srsRAN_4G/build/srsue/src/srsue" ]; then
+if [ -f "$UE_BINARY" ]; then
     UE_INSTALLED=true
 fi
 
@@ -216,15 +226,19 @@ fi
 echo
 echo
 echo "################################################################################"
-echo "# Installing User Equipment (srsRAN 4G)...                                     #"
+if [ "$USE_DURANTA_UE" = "true" ]; then
+    echo "# Installing User Equipment (Duranta)...                                       #"
+else
+    echo "# Installing User Equipment (srsRAN 4G)...                                     #"
+fi
 echo "################################################################################"
 echo
 echo
 
-cd User_Equipment
+cd "$UE_DIRECTORY"
 ./full_install.sh
 
-cd ..
+cd "$SCRIPT_DIR"
 
 echo
 echo

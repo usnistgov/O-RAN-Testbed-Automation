@@ -52,13 +52,58 @@ fi
 
 cd flexric/
 
+CONTROL_RESPONSE_PATCH="../install_patch_files/flexric/control_response_status.patch"
+CONTROL_RESPONSE_FILES=(
+    "src/xApp/e42_xapp.h"
+    "src/xApp/e42_xapp.c"
+    "src/xApp/sync_ui.h"
+    "src/xApp/sync_ui.c"
+    "src/xApp/msg_handler_xapp.c"
+)
+CONTROL_RESPONSE_TMP=$(mktemp -d)
+trap 'rm -rf "$CONTROL_RESPONSE_TMP"' EXIT
+for FILE in "${CONTROL_RESPONSE_FILES[@]}"; do
+    mkdir -p "$CONTROL_RESPONSE_TMP/final/$(dirname "$FILE")"
+    cp "$FILE" "$CONTROL_RESPONSE_TMP/final/$FILE"
+done
+if ! git apply --reverse --check --ignore-whitespace "$CONTROL_RESPONSE_PATCH"; then
+    echo "ERROR: Unable to reverse $CONTROL_RESPONSE_PATCH"
+    echo "The working tree may not contain the expected control-response patch."
+    exit 1
+fi
+git apply --reverse --verbose --ignore-whitespace "$CONTROL_RESPONSE_PATCH"
+
+# Preserve the unpatched e42_xapp.h baseline used by control_response_status.patch
+cp src/xApp/e42_xapp.h ../install_patch_files/flexric/src/xApp/e42_xapp.previous.h
+cp src/xApp/e42_xapp.h src/xApp/e42_xapp.previous.h
+
 # Update the patch files
+if git diff --quiet src/lib/3gpp/ie/gnb_du.c; then
+    echo "No changes for src/lib/3gpp/ie/gnb_du.c; keeping the existing patch"
+else
+    git diff src/lib/3gpp/ie/gnb_du.c >../install_patch_files/flexric/src/lib/3gpp/ie/gnb_du.c.patch
+    git restore src/lib/3gpp/ie/gnb_du.c
+    cp src/lib/3gpp/ie/gnb_du.c ../install_patch_files/flexric/src/lib/3gpp/ie/gnb_du.previous.c
+    cp src/lib/3gpp/ie/gnb_du.c src/lib/3gpp/ie/gnb_du.previous.c
+    git apply --verbose --ignore-whitespace ../install_patch_files/flexric/src/lib/3gpp/ie/gnb_du.c.patch
+fi
+
 cp examples/xApp/c/metrics_factory.h ../install_patch_files/flexric/examples/xApp/c/metrics_factory.h
 cp examples/xApp/c/metrics_factory.c ../install_patch_files/flexric/examples/xApp/c/metrics_factory.c
 cp examples/xApp/c/metrics_factory_test.c ../install_patch_files/flexric/examples/xApp/c/metrics_factory_test.c
 
 cp examples/xApp/c/monitor/xapp_kpm_moni_write_to_csv.c ../install_patch_files/flexric/examples/xApp/c/monitor/xapp_kpm_moni_write_to_csv.c
 cp examples/xApp/c/monitor/xapp_kpm_moni_write_to_influxdb.c ../install_patch_files/flexric/examples/xApp/c/monitor/xapp_kpm_moni_write_to_influxdb.c
+
+mkdir -p ../install_patch_files/flexric/examples/xApp/c/handover
+cp examples/xApp/c/handover/CMakeLists.txt ../install_patch_files/flexric/examples/xApp/c/handover/CMakeLists.txt
+cp examples/xApp/c/handover/xapp_handover_trigger.c ../install_patch_files/flexric/examples/xApp/c/handover/xapp_handover_trigger.c
+
+git restore examples/xApp/c/CMakeLists.txt
+cp examples/xApp/c/CMakeLists.txt ../install_patch_files/flexric/examples/xApp/c/CMakeLists.previous.txt
+cp examples/xApp/c/CMakeLists.txt examples/xApp/c/CMakeLists.previous.txt
+sed -i '/^add_subdirectory(orange)$/iadd_subdirectory(handover)' examples/xApp/c/CMakeLists.txt
+git diff --unified=1 examples/xApp/c/CMakeLists.txt >../install_patch_files/flexric/examples/xApp/c/CMakeLists.txt.patch
 
 # Update the previous versions of the files
 if git diff --quiet examples/xApp/c/monitor/xapp_kpm_moni.c; then
@@ -67,7 +112,7 @@ else
     git diff examples/xApp/c/monitor/xapp_kpm_moni.c >../install_patch_files/flexric/examples/xApp/c/monitor/xapp_kpm_moni.c.patch
     git restore examples/xApp/c/monitor/xapp_kpm_moni.c
     cp examples/xApp/c/monitor/xapp_kpm_moni.c ../install_patch_files/flexric/examples/xApp/c/monitor/xapp_kpm_moni.previous.c
-    cp examples/xApp/c/monitor/xapp_kpm_moni.c examples/xApp/c/monitor/xapp_kpm_moni.c.previous
+    cp examples/xApp/c/monitor/xapp_kpm_moni.c examples/xApp/c/monitor/xapp_kpm_moni.previous.c
     git apply --verbose --ignore-whitespace ../install_patch_files/flexric/examples/xApp/c/monitor/xapp_kpm_moni.c.patch
 fi
 
@@ -77,7 +122,7 @@ else
     git diff examples/xApp/c/monitor/CMakeLists.txt >../install_patch_files/flexric/examples/xApp/c/monitor/CMakeLists.txt.patch
     git restore examples/xApp/c/monitor/CMakeLists.txt
     cp examples/xApp/c/monitor/CMakeLists.txt ../install_patch_files/flexric/examples/xApp/c/monitor/CMakeLists.previous.txt
-    cp examples/xApp/c/monitor/CMakeLists.txt examples/xApp/c/monitor/CMakeLists.txt.previous
+    cp examples/xApp/c/monitor/CMakeLists.txt examples/xApp/c/monitor/CMakeLists.previous.txt
     git apply --verbose --ignore-whitespace ../install_patch_files/flexric/examples/xApp/c/monitor/CMakeLists.txt.patch
 fi
 
@@ -87,7 +132,7 @@ else
     git diff examples/xApp/c/kpm_rc/xapp_kpm_rc.c >../install_patch_files/flexric/examples/xApp/c/kpm_rc/xapp_kpm_rc.c.patch
     git restore examples/xApp/c/kpm_rc/xapp_kpm_rc.c
     cp examples/xApp/c/kpm_rc/xapp_kpm_rc.c ../install_patch_files/flexric/examples/xApp/c/kpm_rc/xapp_kpm_rc.previous.c
-    cp examples/xApp/c/kpm_rc/xapp_kpm_rc.c examples/xApp/c/kpm_rc/xapp_kpm_rc.c.previous
+    cp examples/xApp/c/kpm_rc/xapp_kpm_rc.c examples/xApp/c/kpm_rc/xapp_kpm_rc.previous.c
     git apply --verbose --ignore-whitespace ../install_patch_files/flexric/examples/xApp/c/kpm_rc/xapp_kpm_rc.c.patch
 fi
 
@@ -97,19 +142,36 @@ else
     git diff examples/xApp/c/kpm_rc/CMakeLists.txt >../install_patch_files/flexric/examples/xApp/c/kpm_rc/CMakeLists.txt.patch
     git restore examples/xApp/c/kpm_rc/CMakeLists.txt
     cp examples/xApp/c/kpm_rc/CMakeLists.txt ../install_patch_files/flexric/examples/xApp/c/kpm_rc/CMakeLists.previous.txt
-    cp examples/xApp/c/kpm_rc/CMakeLists.txt examples/xApp/c/kpm_rc/CMakeLists.txt.previous
+    cp examples/xApp/c/kpm_rc/CMakeLists.txt examples/xApp/c/kpm_rc/CMakeLists.previous.txt
     git apply --verbose --ignore-whitespace ../install_patch_files/flexric/examples/xApp/c/kpm_rc/CMakeLists.txt.patch
 fi
 
-if git diff --quiet src/sm/kpm_sm/kpm_sm_v03.00/dec/dec_asn/dec_ric_ind_hdr_frm_1.c; then
-    echo "No changes for src/sm/kpm_sm/kpm_sm_v03.00/dec/dec_asn/dec_ric_ind_hdr_frm_1.c; keeping the existing patch"
+DISABLE_DATABASE_FILES=(
+    "README.md"
+    "src/xApp/db/CMakeLists.txt"
+    "src/xApp/db/db.c"
+    "src/xApp/db/db.h"
+    "src/xApp/db/db_generic.h"
+    "src/xApp/e42_xapp.c"
+)
+if git diff --quiet -- "${DISABLE_DATABASE_FILES[@]}"; then
+    echo "No changes for the database-option patch; keeping the existing patch"
 else
-    mkdir -p ../install_patch_files/flexric/src/sm/kpm_sm/kpm_sm_v03.00/dec/dec_asn
-    git diff src/sm/kpm_sm/kpm_sm_v03.00/dec/dec_asn/dec_ric_ind_hdr_frm_1.c >../install_patch_files/flexric/src/sm/kpm_sm/kpm_sm_v03.00/dec/dec_asn/dec_ric_ind_hdr_frm_1.c.patch
-    git restore src/sm/kpm_sm/kpm_sm_v03.00/dec/dec_asn/dec_ric_ind_hdr_frm_1.c
-    cp src/sm/kpm_sm/kpm_sm_v03.00/dec/dec_asn/dec_ric_ind_hdr_frm_1.c ../install_patch_files/flexric/src/sm/kpm_sm/kpm_sm_v03.00/dec/dec_asn/dec_ric_ind_hdr_frm_1.previous.c
-    cp src/sm/kpm_sm/kpm_sm_v03.00/dec/dec_asn/dec_ric_ind_hdr_frm_1.c src/sm/kpm_sm/kpm_sm_v03.00/dec/dec_asn/dec_ric_ind_hdr_frm_1.previous.c
-    git apply --verbose --ignore-whitespace ../install_patch_files/flexric/src/sm/kpm_sm/kpm_sm_v03.00/dec/dec_asn/dec_ric_ind_hdr_frm_1.c.patch
+    git diff -- "${DISABLE_DATABASE_FILES[@]}" >../install_patch_files/flexric/disable_database_option/patch.patch
+    git restore -- "${DISABLE_DATABASE_FILES[@]}"
+    cp README.md ../install_patch_files/flexric/disable_database_option/README.previous.md
+    cp README.md README.previous.md
+    cp src/xApp/db/CMakeLists.txt ../install_patch_files/flexric/disable_database_option/src/xApp/db/CMakeLists.previous.txt
+    cp src/xApp/db/CMakeLists.txt src/xApp/db/CMakeLists.previous.txt
+    cp src/xApp/db/db.c ../install_patch_files/flexric/disable_database_option/src/xApp/db/db.previous.c
+    cp src/xApp/db/db.c src/xApp/db/db.previous.c
+    cp src/xApp/db/db.h ../install_patch_files/flexric/disable_database_option/src/xApp/db/db.previous.h
+    cp src/xApp/db/db.h src/xApp/db/db.previous.h
+    cp src/xApp/db/db_generic.h ../install_patch_files/flexric/disable_database_option/src/xApp/db/db_generic.previous.h
+    cp src/xApp/db/db_generic.h src/xApp/db/db_generic.previous.h
+    cp src/xApp/e42_xapp.c ../install_patch_files/flexric/disable_database_option/src/xApp/e42_xapp.previous.c
+    cp src/xApp/e42_xapp.c src/xApp/e42_xapp.previous.c
+    git apply --verbose --ignore-whitespace ../install_patch_files/flexric/disable_database_option/patch.patch
 fi
 
 ADDITIONAL_PATCH_FILES=(
@@ -127,6 +189,11 @@ ADDITIONAL_PATCH_FILES=(
     "src/xApp/msg_dispatcher_xapp.c"
     "src/xApp/msg_dispatcher_xapp.h"
     "src/xApp/msg_handler_xapp.c"
+    "src/ric/map_e2_node_sockaddr.h"
+    "src/ric/map_e2_node_sockaddr.c"
+    "src/ric/endpoint_ric.h"
+    "src/ric/endpoint_ric.c"
+    "src/ric/near_ric.c"
 )
 for FILE in "${ADDITIONAL_PATCH_FILES[@]}"; do
     PATCH_FILE="../install_patch_files/flexric/$FILE.patch"
@@ -144,6 +211,45 @@ for FILE in "${ADDITIONAL_PATCH_FILES[@]}"; do
     cp "$FILE" "$FILE_NO_EXT.previous.$EXTENSION"
     git apply --verbose --ignore-whitespace "$PATCH_FILE"
 done
+
+NEW_CONTROL_RESPONSE_PATCH="$CONTROL_RESPONSE_TMP/control_response_status.patch"
+rm -f "$NEW_CONTROL_RESPONSE_PATCH"
+touch "$NEW_CONTROL_RESPONSE_PATCH"
+for FILE in "${CONTROL_RESPONSE_FILES[@]}"; do
+    FINAL_FILE="$CONTROL_RESPONSE_TMP/final/$FILE"
+    if cmp -s "$FILE" "$FINAL_FILE"; then
+        continue
+    fi
+    diff -U3 --label "a/$FILE" --label "b/$FILE" "$FILE" "$FINAL_FILE" >>"$NEW_CONTROL_RESPONSE_PATCH" || {
+        STATUS=$?
+        if [ "$STATUS" -ne 1 ]; then
+            echo "ERROR: Failed to generate diff for $FILE"
+            exit "$STATUS"
+        fi
+    }
+done
+if [ -s "$NEW_CONTROL_RESPONSE_PATCH" ]; then
+    mv "$NEW_CONTROL_RESPONSE_PATCH" "$CONTROL_RESPONSE_PATCH"
+    echo "Updated control_response_status.patch"
+else
+    echo "No changes for control_response_status.patch; keeping the existing patch"
+fi
+git apply --verbose --ignore-whitespace "$CONTROL_RESPONSE_PATCH"
+for FILE in "${CONTROL_RESPONSE_FILES[@]}"; do
+    if ! cmp -s "$FILE" "$CONTROL_RESPONSE_TMP/final/$FILE"; then
+        echo "ERROR: $CONTROL_RESPONSE_PATCH did not reconstruct $FILE correctly"
+        exit 1
+    fi
+done
+
+if ! git diff --quiet -- src/agent/e2_agent_api.c; then
+    git diff -- src/agent/e2_agent_api.c >../install_patch_files/flexric/src/agent/e2_agent_api.c.patch
+    git restore -- src/agent/e2_agent_api.c
+    cp src/agent/e2_agent_api.c src/agent/e2_agent_api.previous.c
+    cp src/agent/e2_agent_api.c ../install_patch_files/flexric/src/agent/e2_agent_api.previous.c
+    git apply --verbose --ignore-whitespace ../install_patch_files/flexric/src/agent/e2_agent_api.c.patch
+fi
+
 cd ..
 
 echo "Successfully updated patch files in the install_patch_files directory."

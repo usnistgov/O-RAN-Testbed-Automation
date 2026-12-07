@@ -28,6 +28,7 @@
 # damage to property. The software developed by NIST employees is not subject to
 # copyright protection within the United States.
 
+# Exit immediately if a command fails
 set -e
 
 CURRENT_DIR=$(pwd)
@@ -56,7 +57,14 @@ if [ -z "$FIXED_DOCKER_PERMS" ]; then
     fi
 fi
 
-docker kill adapter-gnb 2>/dev/null || true
-docker rm adapter-gnb 2>/dev/null || true
+IMAGE=$(docker ps -a --filter 'name=^/adapter-gnb$' --format '{{.Image}}')
+case "$IMAGE" in
+"") ;;
+adapter-gnb | adapter-gnb:latest) docker rm -f adapter-gnb >/dev/null ;;
+*)
+    echo "ERROR: Container 'adapter-gnb' belongs to another image." >&2
+    exit 1
+    ;;
+esac
 
 echo "Successfully stopped and removed the O1 adapter container."

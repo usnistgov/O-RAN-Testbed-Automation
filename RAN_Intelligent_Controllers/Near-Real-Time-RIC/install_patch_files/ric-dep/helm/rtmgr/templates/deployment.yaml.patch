@@ -1,9 +1,8 @@
 diff --git a/helm/rtmgr/templates/deployment.yaml b/helm/rtmgr/templates/deployment.yaml
-index 7854a89..7217b23 100644
+index 7854a89..c18f8c7 100644
 --- a/helm/rtmgr/templates/deployment.yaml
 +++ b/helm/rtmgr/templates/deployment.yaml
-@@ -45,6 +45,13 @@ spec:
-       hostname: {{ include "common.name.rtmgr" . }}
+@@ -46,4 +46,14 @@ spec:
        imagePullSecrets:
          - name: {{ include "common.dockerregistry.credential" $imagectx }}
 +      initContainers:
@@ -12,7 +11,9 @@ index 7854a89..7217b23 100644
 +          imagePullPolicy: {{ include "common.dockerregistry.pullpolicy" $pullpolicyctx }}
 +          command: ["/bin/sh", "-c"]
 +          args:
-+            - until curl --fail --silent --output /dev/null "http://{{ include "common.servicename.e2mgr.http" . }}:{{ include "common.serviceport.e2mgr.http" . }}/v1/e2t/list"; do sleep 2; done
++            - >-
++              until curl --fail --silent --output /dev/null "http://{{ include "common.servicename.e2mgr.http" . }}:{{ include "common.serviceport.e2mgr.http" . }}/v1/e2t/list"
++              && curl --fail --silent --output /dev/null "http://{{ include "common.servicename.submgr.http" . }}:8088/ric/v1/subscriptions";
++              do sleep 2; done
        containers:
          - name: {{ include "common.containername.rtmgr" . }}
-           image: {{ include "common.dockerregistry.url" $imagectx }}/{{ .Values.rtmgr.image.name }}:{{ .Values.rtmgr.image.tag }}

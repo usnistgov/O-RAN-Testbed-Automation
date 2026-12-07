@@ -141,10 +141,7 @@ if ! dpkg -s python3-libconf &>/dev/null; then
     fi
 fi
 
-if ! command -v docker &>/dev/null; then
-    echo "Docker is not installed, installing..."
-    "$SCRIPT_DIR/install_scripts/install_docker.sh"
-fi
+"$SCRIPT_DIR/install_scripts/install_docker.sh"
 
 cd "$SCRIPT_DIR"
 

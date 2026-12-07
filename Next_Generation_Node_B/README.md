@@ -5,6 +5,7 @@ The Next Generation Node B (gNodeB) is a 5G base station configured with OCUDU [
 ## Usage
 
 - **Compile**: Use `./full_install.sh` to build and install the gNodeB software.
+- **Tests**: Use `./run_tests.sh` to build and run software tests separately from installation.
 - **Rebuild**: Use `./rebuild_code.sh` to rebuild and reinstall the gNodeB software after source changes. The script reuses the existing build directory, so unchanged files are not rebuilt.
 - **Generate Configurations**: Use `./generate_configurations.sh` to create configuration files.
   - The script automatically retrieves the 5G Core Network's AMF address and the SCTP address from the Near-Real-Time RAN Intelligent Controller's E2 Terminator. If either are not found locally, the script will prompt the user to enter the address manually.
@@ -21,7 +22,7 @@ The Next Generation Node B (gNodeB) is a 5G base station configured with OCUDU [
 
 ## Simulating Multiple UEs and Cells with a ZeroMQ Channel Emulator
 
-By default, the gNodeB uses a ZeroMQ (ZMQ) channel emulator with cell 1 and UEs 1, 2, and 3. It supports multi-UE and multi-cell emulation. When `USE_NIST_ZMQ_CHANNEL_EMULATOR` is set to `false`, the OCUDU Multi-UE Emulation tutorial broker [\[5][ocudu-multi-ue], [6\]][ocudu-multi-ue-grc] is used instead. The Python runtime script is generated under `zmq_channel_emulator` using `install_scripts/generate_nist_zmq_channel_emulator.sh`. The generator accepts comma-separated UE and cell numbers, such as `--ues 1,2,3 --cells 1,2`. Its graphical user interface can be toggled by setting `SHOW_ZMQ_CHANNEL_EMULATOR_GUI` in `run.sh`.
+By default, the gNodeB uses a ZeroMQ (ZMQ) channel emulator with cell 1 and UEs 1, 2, and 3. It supports multi-UE and multi-cell emulation. When `USE_NIST_ZMQ_CHANNEL_EMULATOR` is set to `false`, the OCUDU Multi-UE Emulation tutorial broker [\[5][ocudu-multi-ue], [6\]][ocudu-multi-ue-grc] is used instead. The Python runtime script is generated under `zmq_channel_emulator` using `install_scripts/generate_nist_zmq_channel_emulator.sh`. The generator accepts comma-separated UE and cell numbers, such as `--ues 1,2,3 --cells 1,2`.
 
 To connect the gNodeB directly to a single SRS UE without the channel emulator, set all occurrences of `USE_ZMQ_CHANNEL_EMULATOR` to `false`, then run the base directory configuration script: `../generate_configurations.sh`.
 
@@ -79,6 +80,7 @@ If one or more UEs remain stuck while attaching with the ZeroMQ channel emulator
 
 To configure multiple cells with the channel emulator, pass `--cells <cell_numbers>` to the base directory generator, e.g., `../generate_configurations.sh --cells 1,2,3`. The generated channel emulator creates one gNB-side downlink/uplink port pair per cell and one path-loss control for each cell/UE pair. Specific UEs can be specified with `--ues <ue_numbers>`, e.g., `--ues 9,8,7`.
 
+For automatic handover, configure at least two cells and run `run_handover_scenario.sh`. The scenario uses the Duranta UE, with each cell running in a separate OCUDU DU connected to one CU. The script enables the Duranta UE, FlexRIC, and ZeroMQ channel emulator, and these settings persist after the scenario exits. If these settings change or required CU E2 or Duranta UE configurations are missing, the script regenerates configurations for the existing UEs and cells.
 </details>
 
 <details>
@@ -98,11 +100,102 @@ User_Equipment/install_scripts/get_pdu_sessions.sh 3
 
 </details>
 
+<a name="control-the-channel-emulator"></a>
+<details>
+<summary><b>Control the Channel Emulator</b></summary>
 
+The emulator starts without a GUI. To use the GUI, start it before the other testbed components. Run these commands from `Next_Generation_Node_B`:
+
+```bash
+# Start without a GUI
+./install_scripts/run_zmq_channel_emulator.sh
+
+# Or start with the GUI
+./install_scripts/run_zmq_channel_emulator.sh --gui
+
+# Control the running emulator from another terminal
+./additional_scripts/run_interactive_channel_emulator.sh
+
+# Stop the emulator
+./install_scripts/stop_zmq_channel_emulator.sh
+```
+
+Use `--gui` or `--gui true` to open a window, and `--gui false` to run without one. Stop the emulator before changing startup options.
+
+The NIST emulator listens at `http://127.0.0.1:49161` by default. To listen on a different IPv4 address or TCP port, use `--http-bind ADDRESS` and `--http-port PORT` or set `ZMQ_CHANNEL_EMULATOR_HTTP_BIND` and `ZMQ_CHANNEL_EMULATOR_HTTP_PORT`. Set `ZMQ_CHANNEL_EMULATOR_HTTP_HOST` and `ZMQ_CHANNEL_EMULATOR_HTTP_PORT` to change where the interactive script connects. Bind to a non-localhost address only on a trusted testbed network, or use SSH port forwarding to reach a localhost listener.
+
+| Request | Description | Parameters |
+|---------|-------------|------------|
+| `GET /state` | View the configuration | None |
+| `POST /general` | Change time slowdown | `slow_down_ratio` |
+| `POST /cell` | Configure uplink AWGN | Required: `cell`. Set `uplink_awgn_enabled`, `uplink_awgn_snr_db`, or both. |
+| `POST /ue` | Configure downlink AWGN | Required: `ue`. Set `downlink_awgn_enabled`, `downlink_awgn_snr_db`, or both. |
+| `POST /path` | Configure a cell-to-UE path | Required: `cell` and `ue`. Set one or more of `enabled`, `path_loss_linked`, `downlink_path_loss_db`, and `uplink_path_loss_db`. |
+| `POST /scenario` | Load a configuration | Complete scenario JSON for the configured cells and UEs |
+| `POST /reset` | Restore generated defaults | `{}` |
+
+```bash
+# View configuration
+curl -fsS http://127.0.0.1:49161/state
+
+# Set both directions of the path between cell 1 and UE 2 to 15 dB
+curl -fsS http://127.0.0.1:49161/path -H 'Content-Type: application/json' -d '{"cell":1,"ue":2,"downlink_path_loss_db":15,"uplink_path_loss_db":15}'
+
+# Disable the path between cell 1 and UE 2
+curl -fsS http://127.0.0.1:49161/path -H 'Content-Type: application/json' -d '{"cell":1,"ue":2,"enabled":false}'
+
+# Save and reload a scenario
+curl -fsS http://127.0.0.1:49161/state > scenario.json
+curl -fsS http://127.0.0.1:49161/scenario -H 'Content-Type: application/json' --data-binary @scenario.json
+
+# Restore generated defaults
+curl -fsS http://127.0.0.1:49161/reset -H 'Content-Type: application/json' -d '{}'
+```
+
+- Enable/disable settings: `true` or `false`.
+- Time slowdown ratio: 1 or greater.
+- Path loss: 0 dB or greater.
+- Linked path loss: Uplink and downlink values remain equal. If both are specified, they must match. Linking defaults to the current downlink value.
+- AWGN: Uplink per cell, downlink per UE after combining cell signals.
+- HTTP supports values beyond the GUI slider ranges and precision. Unsupported values are rejected.
+
+</details>
+
+## Duranta UE Interoperability
+
+By default, the testbed uses the srsRAN_4G UE. The Duranta UE can be enabled for testing 5G NR capabilities that require a more complete NR UE implementation, including mobility and handover, operation in bands such as n78, and NR measurements such as SSB-RSRP. The Duranta UE is also used by the multi-cell automatic handover scenario.
+
+Set all occurrences of `USE_DURANTA_UE` to `true` and regenerate the configurations with `../generate_configurations.sh`.
+
+<details>
+<summary>Enable Duranta UE</summary>
+
+```bash
+sed -i 's/^USE_DURANTA_UE=false$/USE_DURANTA_UE=true/' ../generate_configurations.sh
+sed -i 's/^USE_DURANTA_UE=false$/USE_DURANTA_UE=true/' ../run.sh
+sed -i 's/^USE_DURANTA_UE=false$/USE_DURANTA_UE=true/' ../full_install.sh
+sed -i 's/^USE_DURANTA_UE=false$/USE_DURANTA_UE=true/' install_scripts/validate_zmq_channel_emulator_config.sh
+```
+
+</details>
+
+<details>
+<summary>Disable Duranta UE (default, using srsRAN_4G UE)</summary>
+
+```bash
+sed -i 's/^USE_DURANTA_UE=true$/USE_DURANTA_UE=false/' ../generate_configurations.sh
+sed -i 's/^USE_DURANTA_UE=true$/USE_DURANTA_UE=false/' ../run.sh
+sed -i 's/^USE_DURANTA_UE=true$/USE_DURANTA_UE=false/' ../full_install.sh
+sed -i 's/^USE_DURANTA_UE=true$/USE_DURANTA_UE=false/' install_scripts/validate_zmq_channel_emulator_config.sh
+```
+
+</details>
 
 ## E2 Interface
 
 By default, the gNodeB's Distributed Unit (DU) connects to the O-RAN Software Community's Near-Real-Time RAN Intelligent Controller (O-RAN SC Near-RT RIC) E2 Terminator. To use FlexRIC instead of O-RAN SC's Near-RT RIC, set all occurrences of `USE_FLEXRIC` to `true`, then run `../generate_configurations.sh`.
+
+To report `L1M.SS-RSRP` from each DU, set `SSB_RSRP_REPORT_ENABLED=true` in `generate_configurations.sh` and regenerate the configurations. Use Duranta UEs for this mode as srsRAN_4G does not support SSB-RSRP CSI reporting. This replaces periodic CQI reports and requires CSI enabled, one active SSB, and one downlink antenna port per cell.
 
 <details>
 <summary>Enable FlexRIC</summary>
@@ -119,7 +212,7 @@ sed -i 's/^USE_FLEXRIC=false$/USE_FLEXRIC=true/' generate_configurations.sh
 </details>
 
 <details>
-<summary>Disable FlexRIC (default)</summary>
+<summary>Disable FlexRIC (default, using O-RAN SC Near-RT RIC)</summary>
 
 ```bash
 sed -i 's/^USE_FLEXRIC=true$/USE_FLEXRIC=false/' ../full_install.sh
@@ -138,6 +231,13 @@ The gNodeB can also be monitored and controlled through the OCUDU O1 Adapter [\[
 
 When running, the O1 setup starts a NETCONF Docker container `ocudu_netconf` and the OCUDU O1 adapter system process. The NETCONF endpoint is exposed at `127.0.0.1:830`.
 
+Use `./additional_scripts/run_interactive_o1.sh` to interactively retrieve NETCONF configuration and operational data and manage performance measurement jobs.
+
+For deployments with a managed O-RU, use `./additional_scripts/run_interactive_ru_controller.sh` to retrieve configuration and alarms, manage performance measurements, configure fronthaul interfaces, and activate or deactivate carriers over the Open Fronthaul M-plane.
+
+> [!NOTE]
+> By default, the NETCONF server uses a bundled configuration profile that may differ from the running gNodeB configuration. A custom NETCONF configuration can be provided through `ocudu_netconf/default_config.xml`.
+
 ## OCUDU Grafana WebUI
 
 The gNodeB includes support for visualizing performance metrics via a Grafana dashboard hosted at `http://localhost:3300`.
@@ -155,7 +255,7 @@ The gNodeB includes support for visualizing performance metrics via a Grafana da
 4. 3GPP TS 38.413: NG-RAN; NG Application Protocol (NGAP). [https://portal.3gpp.org/desktopmodules/Specifications/SpecificationDetails.aspx?specificationId=3223][ts3223-3gpp]
 5. OCUDU Project Documentation: OCUDU with srsUE [https://ocudu.gitlab.io/ocudu_docs/tutorials/srsue/#multi-ue-emulation][ocudu-multi-ue]
 6. OCUDU Multi-UE Emulation GRC [https://gitlab.com/ocudu/ocudu_docs/-/blob/main/docs/tutorials/srsue/assets/multi_ue_scenario.grc][ocudu-multi-ue-grc]
-7. OCUDU O1 Adapter [https://ocudu.gitlab.io/ocudu_docs/oran_apps/ocudu_o1_adapter/][ocudu-o1-adapter]
+7. OCUDU O1 Adapter [https://gitlab.com/ocudu/ocudu_elements/ocudu_oran_apps/ocudu_o1_adapter][ocudu-o1-adapter]
 
 <!-- References -->
 
@@ -165,4 +265,4 @@ The gNodeB includes support for visualizing performance metrics via a Grafana da
 [ts3223-3gpp]: https://portal.3gpp.org/desktopmodules/Specifications/SpecificationDetails.aspx?specificationId=3223
 [ocudu-multi-ue]: https://ocudu.gitlab.io/ocudu_docs/tutorials/srsue/#multi-ue-emulation
 [ocudu-multi-ue-grc]: https://gitlab.com/ocudu/ocudu_docs/-/blob/main/docs/tutorials/srsue/assets/multi_ue_scenario.grc
-[ocudu-o1-adapter]: https://ocudu.gitlab.io/ocudu_docs/oran_apps/ocudu_o1_adapter/
+[ocudu-o1-adapter]: https://gitlab.com/ocudu/ocudu_elements/ocudu_oran_apps/ocudu_o1_adapter

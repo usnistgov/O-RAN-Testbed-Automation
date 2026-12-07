@@ -1,0 +1,529 @@
+diff --git a/apps/units/flexible_o_du/o_du_high/du_high/du_high_config.h b/apps/units/flexible_o_du/o_du_high/du_high/du_high_config.h
+index 8b4d8b6399..f971102273 100644
+--- a/apps/units/flexible_o_du/o_du_high/du_high/du_high_config.h
++++ b/apps/units/flexible_o_du/o_du_high/du_high/du_high_config.h
+@@ -1137,6 +1137,7 @@ struct du_high_unit_sib_config {
+ struct du_high_unit_csi_config {
+   /// \brief Enable CSI-RS and CSI reporting in the cell.
+   bool csi_rs_enabled = true;
++  bool ssb_rsrp_report_enabled = false;
+   /// \brief \c CSI-RS period in milliseconds. Limited by TS 38.214, clause 5.1.6.1.1. Values: {10, 20, 40, 80}.
+   unsigned csi_rs_period_msec = 20;
+   /// \brief Slot offset for measurement CSI-RS resources. If not set, it is automatically derived to avoid collisions
+diff --git a/apps/units/flexible_o_du/o_du_high/du_high/du_high_config_cli11_schema.cpp b/apps/units/flexible_o_du/o_du_high/du_high/du_high_config_cli11_schema.cpp
+index afbeb6be90..ef3183dc0b 100644
+--- a/apps/units/flexible_o_du/o_du_high/du_high/du_high_config_cli11_schema.cpp
++++ b/apps/units/flexible_o_du/o_du_high/du_high/du_high_config_cli11_schema.cpp
+@@ -710,6 +710,8 @@ static void configure_cli11_csi_args(CLI::App& app, du_high_unit_csi_config& csi
+ {
+   add_option(app, "--csi_rs_enabled", csi_params.csi_rs_enabled, "Enable CSI-RS resources and CSI reporting")
+       ->capture_default_str();
++  add_option(app, "--ssb_rsrp_report_enabled", csi_params.ssb_rsrp_report_enabled, "Report SSB L1-RSRP instead of CQI")
++      ->capture_default_str();
+   add_option(app, "--csi_rs_period", csi_params.csi_rs_period_msec, "CSI-RS period in milliseconds")
+       ->capture_default_str()
+       ->enum_values({10, 20, 40, 80});
+diff --git a/apps/units/flexible_o_du/o_du_high/du_high/du_high_config_translators.cpp b/apps/units/flexible_o_du/o_du_high/du_high/du_high_config_translators.cpp
+index 56b72c3054..9f7aac8504 100644
+--- a/apps/units/flexible_o_du/o_du_high/du_high/du_high_config_translators.cpp
++++ b/apps/units/flexible_o_du/o_du_high/du_high/du_high_config_translators.cpp
+@@ -415,6 +415,12 @@ static void fill_csi_resources(odu::du_cell_config& out_cell, const du_high_unit
+ 
+   // CSI-specific params.
+   du_csi_params du_csi;
++  du_csi.ssb_rsrp_report_enabled = csi_cfg.ssb_rsrp_report_enabled;
++  if (du_csi.ssb_rsrp_report_enabled and
++      (cell_cfg.csi_cfg.report_type != csi_report_type::periodic or not csi_cfg.csi_rs_enabled or
++       out_cell.ran.ssb_cfg.ssb_beams.get_ssb_bitmap().count() != 1 or cell_cfg.nof_antennas_dl != 1)) {
++    report_error("SSB L1-RSRP reporting requires periodic CSI, one SSB and one DL antenna port\n");
++  }
+   du_csi.csi_rs_period = static_cast<csi_resource_periodicity>(csi_cfg.csi_rs_period_msec *
+                                                                get_nof_slots_per_subframe(cell_cfg.common_scs));
+   if (cell_cfg.csi_cfg.report_type == csi_report_type::aperiodic) {
+@@ -1228,6 +1234,9 @@ std::vector<odu::du_cell_config> ocudu::generate_du_cell_config(const du_high_un
+               static_cast<uint8_t>(du_srs_cfg.nof_symbols));
+     }
+ 
++    if (base_cell.csi_cfg.ssb_rsrp_report_enabled and not param.csi_rs_enabled) {
++      report_error("SSB L1-RSRP reporting requires CSI reporting to be enabled\n");
++    }
+     // Parameters for csiMeasConfig.
+     if (param.csi_rs_enabled) {
+       fill_csi_resources(out_cell, base_cell);
+diff --git a/apps/units/flexible_o_du/o_du_high/du_high/du_high_config_yaml_writer.cpp b/apps/units/flexible_o_du/o_du_high/du_high/du_high_config_yaml_writer.cpp
+index 6f297633d9..08265ac672 100644
+--- a/apps/units/flexible_o_du/o_du_high/du_high/du_high_config_yaml_writer.cpp
++++ b/apps/units/flexible_o_du/o_du_high/du_high/du_high_config_yaml_writer.cpp
+@@ -779,6 +779,7 @@ static YAML::Node build_du_high_csi_section(const du_high_unit_csi_config& confi
+   YAML::Node node;
+ 
+   node["csi_rs_enabled"]         = config.csi_rs_enabled;
++  node["ssb_rsrp_report_enabled"] = config.ssb_rsrp_report_enabled;
+   node["csi_rs_period"]          = config.csi_rs_period_msec;
+   node["pwr_ctrl_offset"]        = config.pwr_ctrl_offset;
+   node["type2_codebook_enabled"] = config.type2_codebook_enabled;
+diff --git a/include/ocudu/scheduler/config/csi_helper.h b/include/ocudu/scheduler/config/csi_helper.h
+index 4d867f314a..466c59ce28 100644
+--- a/include/ocudu/scheduler/config/csi_helper.h
++++ b/include/ocudu/scheduler/config/csi_helper.h
+@@ -67,6 +67,8 @@ struct du_csi_params {
+   std::optional<unsigned> csi_report_slot_offset = 9;
+   /// Whether to configure aperiodic CSI reports.
+   bool enable_aperiodic_report = false;
++  /// Report periodic SSB L1-RSRP instead of CQI.
++  bool ssb_rsrp_report_enabled = false;
+   /// Power offset of PDSCH RE to NZP CSI-RS RE. Value in dB {-8,...,15}.
+   int8_t pwr_ctrl_offset = 0;
+   /// \brief Type-II codebook parameters. If empty, the Type-I single-panel codebook is configured.
+@@ -94,6 +96,8 @@ struct csi_meas_config_builder_params {
+   unsigned max_nof_layers = 1;
+   /// PDSCH MCS table used to select the CSI CQI table.
+   pdsch_mcs_table mcs_table = pdsch_mcs_table::qam64;
++  /// SSB index used by the CSI-SSB measurement resource.
++  unsigned ssb_index = 0;
+   /// DU-level CSI parameters.
+   du_csi_params csi_params;
+ };
+diff --git a/include/ocudu/scheduler/scheduler_metrics.h b/include/ocudu/scheduler/scheduler_metrics.h
+index 196d7f37c9..db6de3e06b 100644
+--- a/include/ocudu/scheduler/scheduler_metrics.h
++++ b/include/ocudu/scheduler/scheduler_metrics.h
+@@ -158,6 +158,8 @@ struct scheduler_cell_metrics {
+   unsigned nof_ul_slots = 0;
+   /// Total number of PRACH preambles detected.
+   unsigned total_prach_preambles = 0;
++  bool ssb_rsrp_report_enabled = false;
++  std::array<uint32_t, 128> ssb_rsrp_distribution{};
+   /// Number of detected PRACH preambles for 2-step RACH (MsgA). Subset of \c total_prach_preambles.
+   unsigned two_step_prachs_detected = 0;
+   /// Counter of UE PDSCH grants (RARs, SIBs and Paging are not considered).
+diff --git a/lib/e2/e2sm/e2sm_kpm/e2sm_kpm_du_meas_provider_impl.cpp b/lib/e2/e2sm/e2sm_kpm/e2sm_kpm_du_meas_provider_impl.cpp
+index ca84d26be1..97a40c2f47 100644
+--- a/lib/e2/e2sm/e2sm_kpm/e2sm_kpm_du_meas_provider_impl.cpp
++++ b/lib/e2/e2sm/e2sm_kpm/e2sm_kpm_du_meas_provider_impl.cpp
+@@ -27,6 +27,12 @@ e2sm_kpm_du_meas_provider_impl::e2sm_kpm_du_meas_provider_impl(odu::f1ap_ue_id_t
+   logger(ocudulog::fetch_basic_logger("E2SM-KPM")), f1ap_ue_id_provider(f1ap_ue_id_translator_)
+ {
+   // Array of supported metrics.
++  supported_metrics.emplace("L1M.SS-RSRP",
++                            e2sm_kpm_supported_metric_t{DIST_BIN_X_LABEL,
++                                                        E2_NODE_LEVEL,
++                                                        true,
++                                                        &e2sm_kpm_du_meas_provider_impl::get_ssb_rsrp_distribution});
++
+   supported_metrics.emplace(
+       "RRU.PrbAvailDl",
+       e2sm_kpm_supported_metric_t{
+@@ -145,6 +151,10 @@ void e2sm_kpm_du_meas_provider_impl::report_metrics(const scheduler_cell_metrics
+   nof_dl_slots           = cell_metrics.nof_dl_slots;
+   nof_ul_slots           = cell_metrics.nof_ul_slots;
+   nof_ded_cell_preambles = cell_metrics.total_prach_preambles;
++  ssb_rsrp_report_enabled = cell_metrics.ssb_rsrp_report_enabled;
++  for (unsigned i = 0; i != ssb_rsrp_distribution.size(); ++i) {
++    ssb_rsrp_distribution[i] += cell_metrics.ssb_rsrp_distribution[i];
++  }
+   for (auto& ue_metric : cell_metrics.ue_metrics) {
+     last_ue_metrics.push_back(ue_metric);
+   }
+@@ -226,6 +236,15 @@ bool e2sm_kpm_du_meas_provider_impl::is_metric_supported(const asn1::e2sm::meas_
+     logger.debug("Only measurement names are supported.");
+     return false;
+   }
++  if (meas_type.meas_name().to_string() == "L1M.SS-RSRP") {
++    if (level != E2_NODE_LEVEL or label.no_label_present) {
++      return false;
++    }
++    if (not label.dist_bin_x_present) {
++      return false;
++    }
++    return label.dist_bin_x >= 1 and label.dist_bin_x <= 128;
++  }
+   const bool slice_label = is_slice_id_label(label);
+   if ((!label.no_label_present and not slice_label) or (label.slice_id_present and not slice_label)) {
+     logger.debug("Currently only NO_LABEL and Slice ID labels are supported, and the Slice ID only on its own.");
+@@ -307,6 +326,36 @@ bool e2sm_kpm_du_meas_provider_impl::get_meas_data(const asn1::e2sm::meas_type_c
+   return (this->*metric_meas_getter_func)(label_info_list, ues, cell_global_id, items);
+ }
+ 
++bool e2sm_kpm_du_meas_provider_impl::get_ssb_rsrp_distribution(
++    const asn1::e2sm::label_info_list_l          label_info_list,
++    const std::vector<asn1::e2sm::ue_id_c>&      ues,
++    const std::optional<asn1::e2sm::cgi_c>       cell_global_id,
++    std::vector<asn1::e2sm::meas_record_item_c>& items)
++{
++  if (not ues.empty() or label_info_list.size() == 0) {
++    return false;
++  }
++  for (const auto& label_info : label_info_list) {
++    const auto& label = label_info.meas_label;
++    if (not label.dist_bin_x_present) {
++      return false;
++    }
++    if (label.dist_bin_x < 1 or label.dist_bin_x > 128) {
++      return false;
++    }
++  }
++  for (const auto& label_info : label_info_list) {
++    meas_record_item_c item;
++    if (ssb_rsrp_report_enabled) {
++      item.set_integer() = ssb_rsrp_distribution[label_info.meas_label.dist_bin_x - 1];
++    } else {
++      item.set_no_value();
++    }
++    items.push_back(item);
++  }
++  return true;
++}
++
+ bool e2sm_kpm_du_meas_provider_impl::handle_no_meas_data_available(
+     const std::vector<asn1::e2sm::ue_id_c>&        ues,
+     std::vector<asn1::e2sm::meas_record_item_c>&   items,
+diff --git a/lib/e2/e2sm/e2sm_kpm/e2sm_kpm_du_meas_provider_impl.h b/lib/e2/e2sm/e2sm_kpm/e2sm_kpm_du_meas_provider_impl.h
+index 9acf431e09..c44972a8e2 100644
+--- a/lib/e2/e2sm/e2sm_kpm/e2sm_kpm_du_meas_provider_impl.h
++++ b/lib/e2/e2sm/e2sm_kpm/e2sm_kpm_du_meas_provider_impl.h
+@@ -90,6 +90,7 @@ private:
+   metric_meas_getter_func_t get_prb_avail_ul;
+   metric_meas_getter_func_t get_prb_used_dl;
+   metric_meas_getter_func_t get_prb_used_ul;
++  metric_meas_getter_func_t get_ssb_rsrp_distribution;
+   /// \brief Gets the mean number of PRBs used by the slice of a Slice ID label, DL or UL depending on the arguments.
+   ///
+   /// The record has no value if the scheduler does not report a slice with that S-NSSAI.
+@@ -117,6 +118,8 @@ private:
+   unsigned                                           nof_dl_slots           = 0;
+   unsigned                                           nof_ul_slots           = 0;
+   unsigned                                           nof_ded_cell_preambles = 0;
++  bool                                               ssb_rsrp_report_enabled = false;
++  std::array<uint32_t, 128>                           ssb_rsrp_distribution{};
+   std::vector<scheduler_ue_metrics>                  last_ue_metrics;
+   std::vector<scheduler_slice_metrics>               last_slice_metrics;
+   std::map<uint16_t, std::deque<rlc_metrics>>        ue_aggr_rlc_metrics;
+diff --git a/lib/ran/csi_report/csi_report_config_helpers.cpp b/lib/ran/csi_report/csi_report_config_helpers.cpp
+index f851fee763..ff7a7dc7bd 100644
+--- a/lib/ran/csi_report/csi_report_config_helpers.cpp
++++ b/lib/ran/csi_report/csi_report_config_helpers.cpp
+@@ -20,11 +20,15 @@ csi_report_configuration ocudu::create_csi_report_configuration(const csi_meas_c
+   const csi_report_config& csi_rep_cfg = csi_meas.csi_report_cfg_list[0];
+ 
+   // TODO: support more CSI resource sets.
+-  nzp_csi_rs_res_set_id_t nzp_csi_set_id =
+-      std::get<csi_resource_config::nzp_csi_rs_ssb>(
+-          csi_meas.csi_res_cfg_list[csi_rep_cfg.res_for_channel_meas].csi_rs_res_set_list)
+-          .nzp_csi_rs_res_set_list[0];
+-  csi_rep.nof_csi_rs_resources = csi_meas.nzp_csi_rs_res_set_list[nzp_csi_set_id].nzp_csi_rs_res.size();
++  const auto& res_set = std::get<csi_resource_config::nzp_csi_rs_ssb>(
++      csi_meas.csi_res_cfg_list[csi_rep_cfg.res_for_channel_meas].csi_rs_res_set_list);
++  if (csi_rep_cfg.report_qty_type == csi_report_config::report_quantity_type_t::ssb_index_rsrp) {
++    csi_ssb_res_set_id_t ssb_set_id = res_set.csi_ssb_res_set_list[0];
++    csi_rep.nof_csi_rs_resources = csi_meas.csi_ssb_res_set_list[ssb_set_id].csi_ssb_res_list.size();
++  } else {
++    nzp_csi_rs_res_set_id_t nzp_csi_set_id = res_set.nzp_csi_rs_res_set_list[0];
++    csi_rep.nof_csi_rs_resources = csi_meas.nzp_csi_rs_res_set_list[nzp_csi_set_id].nzp_csi_rs_res.size();
++  }
+ 
+   // Select the given number of reported Resource Sets if group based beamforming is disabled and the number of resource
+   // sets to report is present.
+@@ -47,6 +51,9 @@ csi_report_configuration ocudu::create_csi_report_configuration(const csi_meas_c
+     case csi_report_config::report_quantity_type_t::cri_ri_cqi:
+       csi_rep.quantities = csi_report_quantities::cri_ri_cqi;
+       break;
++    case csi_report_config::report_quantity_type_t::ssb_index_rsrp:
++      csi_rep.quantities = csi_report_quantities::ssb_index_rsrp;
++      break;
+     default:
+       csi_rep.quantities = csi_report_quantities::other;
+       break;
+diff --git a/lib/scheduler/config/builder/csi_meas_config.cpp b/lib/scheduler/config/builder/csi_meas_config.cpp
+index 64804708d7..e322667158 100644
+--- a/lib/scheduler/config/builder/csi_meas_config.cpp
++++ b/lib/scheduler/config/builder/csi_meas_config.cpp
+@@ -24,6 +24,7 @@ std::optional<csi_meas_config> config_helpers::build_csi_meas_config(const ran_c
+   csi_params.nof_ports      = cell_cfg.dl_carrier.nof_ant;
+   csi_params.max_nof_layers = cell_cfg.init_bwp.pdsch.max_nof_layers;
+   csi_params.mcs_table      = cell_cfg.init_bwp.pdsch.mcs_table;
++  csi_params.ssb_index      = cell_cfg.ssb_cfg.ssb_beams.get_ssb_bitmap().find_lowest(true);
+   csi_params.csi_params     = cell_cfg.init_bwp.csi.value();
+   csi_meas_config cfg       = csi_helper::make_csi_meas_config(
+       csi_params, cell_cfg.ul_cfg_common.init_ul_bwp.pusch_cfg_common->pusch_td_alloc_list);
+diff --git a/lib/scheduler/config/csi_helper.cpp b/lib/scheduler/config/csi_helper.cpp
+index dd9589f225..8b5b417172 100644
+--- a/lib/scheduler/config/csi_helper.cpp
++++ b/lib/scheduler/config/csi_helper.cpp
+@@ -587,9 +587,9 @@ static std::vector<csi_im_resource_set> make_csi_im_resource_sets(const csi_meas
+   return res_set;
+ }
+ 
+-static std::vector<csi_resource_config> make_csi_resource_configs()
++static std::vector<csi_resource_config> make_csi_resource_configs(bool ssb_rsrp_report_enabled)
+ {
+-  std::vector<csi_resource_config> res_cfgs(3);
++  std::vector<csi_resource_config> res_cfgs(ssb_rsrp_report_enabled ? 4 : 3);
+ 
+   // Resource 0 - Measurement (single beam) or beam sweep (multi-beam); always NZP set 0.
+   res_cfgs[0].res_cfg_id = static_cast<csi_res_config_id_t>(0);
+@@ -609,6 +609,13 @@ static std::vector<csi_resource_config> make_csi_resource_configs()
+   res_cfgs[2].csi_rs_res_set_list =
+       csi_resource_config::nzp_csi_rs_ssb{.nzp_csi_rs_res_set_list = {static_cast<nzp_csi_rs_res_set_id_t>(1)}};
+ 
++  if (ssb_rsrp_report_enabled) {
++    res_cfgs[3]                     = res_cfgs[0];
++    res_cfgs[3].res_cfg_id          = static_cast<csi_res_config_id_t>(3);
++    res_cfgs[3].csi_rs_res_set_list =
++        csi_resource_config::nzp_csi_rs_ssb{.csi_ssb_res_set_list = {static_cast<csi_ssb_res_set_id_t>(0)}};
++  }
++
+   return res_cfgs;
+ }
+ 
+@@ -744,6 +751,14 @@ make_csi_report_configs(const csi_meas_config_builder_params&
+     reps[0].report_cfg_type = report_cfg_type;
+   }
+ 
++  if (params.csi_params.ssb_rsrp_report_enabled) {
++    reps[0].res_for_channel_meas        = static_cast<csi_res_config_id_t>(3);
++    reps[0].csi_im_res_for_interference = std::nullopt;
++    reps[0].report_qty_type            = csi_report_config::report_quantity_type_t::ssb_index_rsrp;
++    reps[0].is_group_based_beam_reporting_enabled = false;
++    return reps;
++  }
++
+   reps[0].report_qty_type = csi_report_config::report_quantity_type_t::cri_ri_pmi_cqi;
+ 
+   reps[0].report_freq_cfg.emplace();
+@@ -797,7 +812,14 @@ ocudu::csi_helper::make_csi_meas_config(const csi_meas_config_builder_params&
+   csi_meas.csi_im_res_set_list = make_csi_im_resource_sets(params);
+ 
+   // CSI-ResourceConfig.
+-  csi_meas.csi_res_cfg_list = make_csi_resource_configs();
++  csi_meas.csi_res_cfg_list = make_csi_resource_configs(params.csi_params.ssb_rsrp_report_enabled);
++
++  if (params.csi_params.ssb_rsrp_report_enabled) {
++    csi_ssb_resource_set ssb_set{};
++    ssb_set.res_set_id = static_cast<csi_ssb_res_set_id_t>(0);
++    ssb_set.csi_ssb_res_list.push_back(ssb_id_t{static_cast<uint8_t>(params.ssb_index)});
++    csi_meas.csi_ssb_res_set_list.push_back(ssb_set);
++  }
+ 
+   // CSI-ReportConfig.
+   csi_meas.csi_report_cfg_list = make_csi_report_configs(params, pusch_td_alloc_list);
+diff --git a/lib/scheduler/config/ran_cell_config_helper.cpp b/lib/scheduler/config/ran_cell_config_helper.cpp
+index 25cd97a2ca..e6c7b3f371 100644
+--- a/lib/scheduler/config/ran_cell_config_helper.cpp
++++ b/lib/scheduler/config/ran_cell_config_helper.cpp
+@@ -425,6 +425,7 @@ config_helpers::make_csi_meas_config_builder_params(const ran_cell_config& cell_
+   csi_params.nof_ports      = cell_cfg.dl_carrier.nof_ant;
+   csi_params.max_nof_layers = cell_cfg.init_bwp.pdsch.max_nof_layers;
+   csi_params.mcs_table      = cell_cfg.init_bwp.pdsch.mcs_table;
++  csi_params.ssb_index      = cell_cfg.ssb_cfg.ssb_beams.get_ssb_bitmap().find_lowest(true);
+   csi_params.csi_params     = cell_cfg.init_bwp.csi.value();
+   return csi_params;
+ }
+diff --git a/lib/scheduler/logging/cell_metrics_handler.cpp b/lib/scheduler/logging/cell_metrics_handler.cpp
+index cd74f0562d..5c4cdce262 100644
+--- a/lib/scheduler/logging/cell_metrics_handler.cpp
++++ b/lib/scheduler/logging/cell_metrics_handler.cpp
+@@ -274,6 +274,13 @@ void cell_metrics_handler::handle_pucch_sinr(ue_metric_context& u, float sinr)
+ 
+ void cell_metrics_handler::handle_csi_report(ue_metric_context& u, const csi_report_data& csi)
+ {
++  if (cell_cfg.params.init_bwp.csi.has_value() and cell_cfg.params.init_bwp.csi->ssb_rsrp_report_enabled and
++      csi.cri.size() == 1 and csi.cri[0] == 0 and csi.rsrp_dBm.size() == 1) {
++    const int bin = csi.rsrp_dBm[0] + 157;
++    if (bin >= 0 and bin < 128) {
++      ++data.ssb_rsrp_distribution[bin];
++    }
++  }
+   // Add new CQI and RI observations if they are available in the CSI report.
+   if (csi.first_tb_wideband_cqi.has_value()) {
+     u.data.cqi.update(csi.first_tb_wideband_cqi->value());
+@@ -513,6 +520,9 @@ void cell_metrics_handler::report_metrics()
+   next_report->nof_dl_slots                       = data.nof_dl_slots;
+   next_report->nof_ul_slots                       = data.nof_ul_slots;
+   next_report->total_prach_preambles              = data.total_prach_preambles;
++  next_report->ssb_rsrp_report_enabled             = cell_cfg.params.init_bwp.csi.has_value() and
++                                                    cell_cfg.params.init_bwp.csi->ssb_rsrp_report_enabled;
++  next_report->ssb_rsrp_distribution              = data.ssb_rsrp_distribution;
+   next_report->two_step_prachs_detected           = data.two_step_prachs_detected;
+   next_report->dl_grants_count                    = data.nof_ue_pdsch_grants;
+   next_report->ul_grants_count                    = data.nof_ue_pusch_grants;
+diff --git a/lib/scheduler/logging/cell_metrics_handler.h b/lib/scheduler/logging/cell_metrics_handler.h
+index 5ba2b9d5a2..1d995b27f1 100644
+--- a/lib/scheduler/logging/cell_metrics_handler.h
++++ b/lib/scheduler/logging/cell_metrics_handler.h
+@@ -132,6 +132,7 @@ class cell_metrics_handler final : public sched_metrics_ue_configurator
+   struct non_persistent_data {
+     // Counter for detected PRACH preambles.
+     unsigned total_prach_preambles = 0;
++    std::array<uint32_t, 128> ssb_rsrp_distribution{};
+     // Counter for detected PRACH preambles for 2-step RACH (MsgA). Subset of total_prach_preambles.
+     unsigned two_step_prachs_detected = 0;
+     // Counter of error indications.
+diff --git a/tests/unittests/e2/e2sm_kpm_meas_provider_metrics_test.cpp b/tests/unittests/e2/e2sm_kpm_meas_provider_metrics_test.cpp
+index c03b4b43fa..6654b4a545 100644
+--- a/tests/unittests/e2/e2sm_kpm_meas_provider_metrics_test.cpp
++++ b/tests/unittests/e2/e2sm_kpm_meas_provider_metrics_test.cpp
+@@ -6,6 +6,7 @@
+ #include "lib/e2/e2sm/e2sm_kpm/e2sm_kpm_cu_meas_provider_impl.h"
+ #include "lib/e2/e2sm/e2sm_kpm/e2sm_kpm_du_meas_provider_impl.h"
+ #include "tests/ocudu_test_requirements.h"
++#include "lib/e2/e2sm/e2sm_kpm/e2sm_kpm_report_service_impl.h"
+ #include "tests/unittests/e2/common/e2_test_helpers.h"
+ #include "ocudu/adt/format.h"
+ #include "ocudu/ran/du_types.h"
+@@ -206,9 +207,16 @@ TEST_F(e2sm_kpm_meas_provider_metrics_test, e2sm_kpm_supported_metrics_are_suppo
+   supported_metrics = du_meas_provider->get_supported_metric_names(metric_level);
+   for (auto& metric : supported_metrics) {
+     meas_type.set_meas_name().from_string(metric);
++    if (metric == "L1M.SS-RSRP") {
++      meas_label.no_label_present = false;
++      meas_label.dist_bin_x_present = true;
++      meas_label.dist_bin_x = 61;
++    }
+     metric_supported = du_meas_provider->is_metric_supported(meas_type, meas_label, metric_level, cell_scope);
+     ASSERT_TRUE(metric_supported) << "Metric: " << metric << " Level: " << e2sm_kpm_scope_2_str(metric_level)
+                                   << " returned as supported but not supported ";
++    meas_label.dist_bin_x_present = false;
++    meas_label.no_label_present = true;
+   }
+ 
+   // UE-LEVEL metrics
+@@ -222,6 +230,82 @@ TEST_F(e2sm_kpm_meas_provider_metrics_test, e2sm_kpm_supported_metrics_are_suppo
+   }
+ }
+ 
++TEST_F(e2sm_kpm_meas_provider_metrics_test, ssb_rsrp_distribution_is_cumulative)
++{
++  meas_type_c meas_type;
++  meas_type.set_meas_name().from_string("L1M.SS-RSRP");
++  label_info_list_l labels;
++  for (unsigned bin : {60U, 61U, 62U}) {
++    label_info_item_s label{};
++    label.meas_label.dist_bin_x_present = true;
++    label.meas_label.dist_bin_x = bin;
++    labels.push_back(label);
++  }
++
++  scheduler_cell_metrics report{};
++  report.ssb_rsrp_report_enabled = true;
++  report.ssb_rsrp_distribution[60] = 2;
++  metrics->report_metrics(report);
++  std::vector<meas_record_item_c> records;
++  ASSERT_TRUE(du_meas_provider->get_meas_data(meas_type, labels, {}, {}, records));
++  ASSERT_EQ(records.size(), 3);
++  EXPECT_EQ(records[0].integer(), 0);
++  EXPECT_EQ(records[1].integer(), 2);
++  EXPECT_EQ(records[2].integer(), 0);
++
++  report.ssb_rsrp_distribution[60] = 1;
++  metrics->report_metrics(report);
++  records.clear();
++  ASSERT_TRUE(du_meas_provider->get_meas_data(meas_type, labels, {}, {}, records));
++  EXPECT_EQ(records[1].integer(), 3);
++
++  report.ssb_rsrp_report_enabled = false;
++  report.ssb_rsrp_distribution.fill(0);
++  metrics->report_metrics(report);
++  records.clear();
++  ASSERT_TRUE(du_meas_provider->get_meas_data(meas_type, labels, {}, {}, records));
++  EXPECT_EQ(records[1].type(), meas_record_item_c::types::no_value);
++
++  labels[0].meas_label.dist_bin_x = 0;
++  EXPECT_FALSE(du_meas_provider->is_metric_supported(meas_type, labels[0].meas_label, E2_NODE_LEVEL, false));
++  labels[0].meas_label.dist_bin_x = 128;
++  EXPECT_TRUE(du_meas_provider->is_metric_supported(meas_type, labels[0].meas_label, E2_NODE_LEVEL, false));
++}
++
++TEST_F(e2sm_kpm_meas_provider_metrics_test, ssb_rsrp_style1_indication_has_all_bins)
++{
++  e2sm_kpm_action_definition_s action{};
++  action.ric_style_type = 1;
++  auto& definition = action.action_definition_formats.set_action_definition_format1();
++  definition.granul_period = 1000;
++  meas_info_item_s info{};
++  info.meas_type.set_meas_name().from_string("L1M.SS-RSRP");
++  for (unsigned bin = 1; bin <= 128; ++bin) {
++    label_info_item_s label{};
++    label.meas_label.dist_bin_x_present = true;
++    label.meas_label.dist_bin_x = bin;
++    info.label_info_list.push_back(label);
++  }
++  definition.meas_info_list.push_back(info);
++
++  scheduler_cell_metrics report{};
++  report.ssb_rsrp_report_enabled = true;
++  report.ssb_rsrp_distribution[60] = 2;
++  metrics->report_metrics(report);
++
++  e2sm_kpm_report_service_style1 service(action, *du_meas_provider);
++  ASSERT_TRUE(service.collect_measurements());
++  e2sm_kpm_ind_msg_s indication;
++  byte_buffer bytes = service.get_indication_message();
++  asn1::cbit_ref reader(bytes);
++  ASSERT_EQ(asn1::unpack(indication, reader), asn1::OCUDUASN_SUCCESS);
++  const auto& records = indication.ind_msg_formats.ind_msg_format1().meas_data[0].meas_record;
++  ASSERT_EQ(records.size(), 128);
++  EXPECT_EQ(records[60].integer(), 2);
++  EXPECT_EQ(records[0].integer(), 0);
++  EXPECT_EQ(records[127].integer(), 0);
++}
++
+ TEST_F(e2sm_kpm_meas_provider_metrics_test, e2sm_kpm_return_e2_level_metric_with_no_measurements)
+ {
+   // metrics that return no_value when no measurements are present. Specifically, they should not return 0
+@@ -243,6 +327,9 @@ TEST_F(e2sm_kpm_meas_provider_metrics_test, e2sm_kpm_return_e2_level_metric_with
+ 
+   std::vector<std::string> supported_metrics = du_meas_provider->get_supported_metric_names(metric_level);
+   for (auto& metric : supported_metrics) {
++    if (metric == "L1M.SS-RSRP") {
++      continue;
++    }
+     meas_type.set_meas_name().from_string(metric);
+ 
+     meas_records_items.clear();
+@@ -314,6 +401,9 @@ TEST_F(e2sm_kpm_meas_provider_metrics_test, e2sm_kpm_return_e2_level_metric_with
+ 
+   std::vector<std::string> supported_metrics = du_meas_provider->get_supported_metric_names(metric_level);
+   for (auto& metric : supported_metrics) {
++    if (metric == "L1M.SS-RSRP") {
++      continue;
++    }
+     meas_type.set_meas_name().from_string(metric);
+ 
+     meas_records_items.clear();
+diff --git a/tests/unittests/scheduler/config/csi_helper_test.cpp b/tests/unittests/scheduler/config/csi_helper_test.cpp
+index b556286b3f..e228a76e2f 100644
+--- a/tests/unittests/scheduler/config/csi_helper_test.cpp
++++ b/tests/unittests/scheduler/config/csi_helper_test.cpp
+@@ -129,6 +129,31 @@ static csi_helper::csi_meas_config_builder_params make_csi_params_for_ports(unsi
+   return params;
+ }
+ 
++TEST(csi_helper_test, ssb_rsrp_report_uses_ssb_resource_and_no_cqi)
++{
++  auto params = make_csi_params_for_ports(1);
++  params.csi_params.ssb_rsrp_report_enabled = true;
++  params.ssb_index = 0;
++
++  const csi_meas_config cfg = csi_helper::make_csi_meas_config(params, {});
++  ASSERT_EQ(cfg.csi_ssb_res_set_list.size(), 1);
++  ASSERT_EQ(cfg.csi_ssb_res_set_list[0].csi_ssb_res_list.size(), 1);
++  EXPECT_EQ(cfg.csi_ssb_res_set_list[0].csi_ssb_res_list[0], ssb_id_t{0});
++  ASSERT_EQ(cfg.csi_report_cfg_list.size(), 1);
++  EXPECT_EQ(cfg.csi_report_cfg_list[0].report_qty_type, csi_report_config::report_quantity_type_t::ssb_index_rsrp);
++  EXPECT_FALSE(cfg.csi_report_cfg_list[0].csi_im_res_for_interference.has_value());
++  EXPECT_FALSE(cfg.csi_report_cfg_list[0].codebook_cfg.has_value());
++  EXPECT_EQ(create_csi_report_configuration(cfg).quantities, csi_report_quantities::ssb_index_rsrp);
++  serving_cell_config cell_cfg =
++      config_helpers::make_default_ue_cell_config(config_helpers::make_default_ran_cell_config()).serv_cell_cfg;
++  cell_cfg.csi_meas_cfg = cfg;
++  const cell_csi_rrm_config cell_csi{.zp_csi_rs_res_list = csi_helper::make_periodic_zp_csi_rs_resource_list(params),
++                                     .p_zp_csi_rs_res    = csi_helper::make_periodic_zp_csi_rs_resource_set(params)};
++  const auto validation = config_validators::validate_csi_meas_cfg(
++      cell_cfg, cell_csi, tdd_ul_dl_config_common{subcarrier_spacing::kHz30, {10, 6, 9, 3, 0}, std::nullopt}, {});
++  ASSERT_TRUE(validation.has_value()) << validation.error();
++}
++
+ TEST(csi_helper_test, zp_csi_rs_resource_with_eight_ports_uses_row6)
+ {
+   const csi_helper::csi_meas_config_builder_params params = make_csi_params_for_ports(8);

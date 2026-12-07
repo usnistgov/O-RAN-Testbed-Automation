@@ -1,0 +1,35 @@
+diff --git a/smo-install/scripts/sub-scripts/install-nonrtric.sh b/smo-install/scripts/sub-scripts/install-nonrtric.sh
+index 1a7445c..6b6308a 100755
+--- a/smo-install/scripts/sub-scripts/install-nonrtric.sh
++++ b/smo-install/scripts/sub-scripts/install-nonrtric.sh
+@@ -32,5 +32,16 @@ HELM_REPO=$2
+
+ echo "Installing NONRTRIC from HELM Repo : $HELM_REPO"
+-helm upgrade --install oran-nonrtric "$HELM_REPO"/nonrtric --namespace nonrtric -f "$OVERRIDEYAML" --set nonrtric.persistence.mountPath="/dockerdata-nfs/deployment-$3"
++helm upgrade --install oran-nonrtric "$HELM_REPO"/nonrtric --namespace nonrtric -f "$OVERRIDEYAML" --set nonrtric.persistence.mountPath="/dockerdata-nfs/deployment-$3" || exit 1
++
++case "$(uname -m)" in
++aarch64 | arm64)
++    for APP in capifcore servicemanager; do
++        DEPLOYMENT=$(kubectl get deployment "$APP" -n nonrtric --ignore-not-found -o name) || exit 1
++        if [ -n "$DEPLOYMENT" ]; then
++            kubectl set env -n nonrtric "deployment/$APP" --containers="container-$APP" QEMU_GUEST_BASE=0x800000000000 || exit 1
++        fi
++    done
++    ;;
++esac
+
+ check_for_secrets() {
+@@ -72,3 +83,10 @@ fi
+ # Wait for the Kong deployment to be ready
+ echo "Waiting for the Kong deployment to be ready..."
+-kubectl wait --for=condition=available deployment/oran-nonrtric-kong -n nonrtric --timeout=15m
+\ No newline at end of file
++WAIT_TIMEOUT=15m
++case "$(uname -m)" in
++aarch64 | arm64) WAIT_TIMEOUT=30m ;;
++esac
++if [ "$(yq '.nonrtric.installKong' "$OVERRIDEYAML")" = true ] &&
++    ! kubectl wait --for=condition=available deployment/oran-nonrtric-kong -n nonrtric --timeout="$WAIT_TIMEOUT"; then
++    echo "Kong is still starting. Continuing to the Pod readiness check."
++fi

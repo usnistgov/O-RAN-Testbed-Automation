@@ -33,8 +33,34 @@ echo "# Script: $(realpath "$0") $@"
 # Exit immediately if a command fails
 set -e
 
+CURRENT_DIR=$(pwd)
 SCRIPT_DIR=$(dirname "$(realpath "$0")")
-cd "$(dirname "$SCRIPT_DIR")"
+PARENT_DIR=$(dirname "$SCRIPT_DIR")
+cd "$PARENT_DIR"
+
+# Check if docker is accessible from the current user, and if not, repair its permissions
+if [ -z "$FIXED_DOCKER_PERMS" ]; then
+    if ! OUTPUT=$(docker info 2>&1); then
+        if echo "$OUTPUT" | grep -qiE 'permission denied|cannot connect to the docker daemon'; then
+            echo "Docker permissions will repair on reboot."
+            sudo groupadd -f docker
+            if [ -n "$SUDO_USER" ]; then
+                sudo usermod -aG docker "${SUDO_USER:-root}"
+            else
+                sudo usermod -aG docker "${USER:-root}"
+            fi
+            # Rather than requiring a reboot to apply docker permissions, set the docker group and re-run the parent script
+            export FIXED_DOCKER_PERMS=1
+            if ! command -v sg &>/dev/null; then
+                echo
+                echo "WARNING: Could not find set group (sg) command, docker may fail without sudo until the system reboots."
+                echo
+            else
+                exec sg docker -c "$(printf '%q ' "$CURRENT_DIR/$0" "$@")"
+            fi
+        fi
+    fi
+fi
 
 cd xApps/hw-go
 
@@ -64,7 +90,21 @@ if grep -q "4.7.0" Dockerfile; then
     sed -i 's/4.7.0/4.9.4/g' Dockerfile
 fi
 
-docker build -t example.com:80/hw-go:latest .
+BUILD_ARGS=()
+IMPORT_ARGS=()
+case "$(uname -m)" in
+aarch64 | arm64)
+    "$SCRIPT_DIR/ensure_amd64_emulation.sh"
+    if ! git apply --reverse --check --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/hw-go/Dockerfile.patch" 2>/dev/null; then
+        git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/hw-go/Dockerfile.patch"
+    fi
+    git show "HEAD:Dockerfile" >"$PARENT_DIR/install_patch_files/xApps/hw-go/Dockerfile.previous"
+    BUILD_ARGS=(--platform linux/amd64 --build-arg QEMU_GUEST_BASE=0x800000000000)
+    IMPORT_ARGS=(--platform linux/amd64)
+    ;;
+esac
+
+docker build "${BUILD_ARGS[@]}" -t example.com:80/hw-go:latest .
 
 if [ "$CHART_REPO_URL" != "http://0.0.0.0:8090" ]; then
     export CHART_REPO_URL=http://0.0.0.0:8090
@@ -75,7 +115,7 @@ sudo chmod 755 hw-go.tar
 sudo chown "${SUDO_USER:-$USER}" hw-go.tar
 
 # Import the image into the containerd container runtime
-sudo ctr -n=k8s.io image import hw-go.tar
+sudo ctr -n=k8s.io image import "${IMPORT_ARGS[@]}" hw-go.tar
 
 echo "Onboarding the xApp (hw-go)..."
 OUTPUT=$(sudo dms_cli onboard ./config/config-file_updated.json ./config/schema.json)

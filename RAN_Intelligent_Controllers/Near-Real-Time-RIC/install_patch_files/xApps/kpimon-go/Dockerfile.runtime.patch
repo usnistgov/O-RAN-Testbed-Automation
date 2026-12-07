@@ -1,0 +1,23 @@
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -80,3 +80,20 @@
+ ENV QEMU_GUEST_BASE=${QEMU_GUEST_BASE}
+ ENTRYPOINT ["env","LD_LIBRARY_PATH=/usr/local/lib","./entripoint.sh"]
+ #ENTRYPOINT ["env","LD_LIBRARY_PATH=/usr/local/lib","f1apHelper/f1apServer","./kpimon"]
++
++FROM ubuntu:20.04 AS kpimon-runtime
++ARG RMRVERSION=4.9.0
++ARG QEMU_GUEST_BASE
++ENV QEMU_GUEST_BASE=${QEMU_GUEST_BASE}
++ENV CFG_FILE=/opt/config-file.yaml
++ENV RMR_SEED_RT=/opt/routes.txt
++ENV RMR_SRC_ID=service-ricxapp-kpimon-go-rmr.ricxapp:4560
++ENV LD_LIBRARY_PATH=/usr/local/lib
++ENV C_INCLUDE_PATH=/usr/local/include
++WORKDIR /opt
++COPY --from=build-kpimon /opt/kpimon /opt/f1apServer /opt/config-file.yaml /opt/routes.txt /opt/entripoint.sh /opt/
++COPY --from=build-kpimon /usr/local/lib/librmr_si.so.${RMRVERSION} /usr/local/lib/
++COPY --from=build-kpimon /usr/local/lib/libe2apwrapper.so /usr/local/lib/libe2smwrapper.so /usr/local/lib/libf1apwrapper.so /usr/local/lib/
++COPY --from=build-kpimon /etc/ssl/certs/ /etc/ssl/certs/
++RUN ldconfig
++ENTRYPOINT ["env","LD_LIBRARY_PATH=/usr/local/lib","./entripoint.sh"]

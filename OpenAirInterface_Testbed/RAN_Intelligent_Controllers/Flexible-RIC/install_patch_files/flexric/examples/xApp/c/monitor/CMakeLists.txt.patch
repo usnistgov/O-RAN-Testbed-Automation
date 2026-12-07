@@ -1,41 +1,24 @@
 diff --git a/examples/xApp/c/monitor/CMakeLists.txt b/examples/xApp/c/monitor/CMakeLists.txt
-index 2105b69e..c2e96396 100644
+index 2105b69e..1ea199a7 100644
 --- a/examples/xApp/c/monitor/CMakeLists.txt
 +++ b/examples/xApp/c/monitor/CMakeLists.txt
-@@ -2,8 +2,9 @@
+@@ -4,6 +4,7 @@ add_subdirectory(RRC_MESSAGES)
  
- add_subdirectory(RRC_MESSAGES)
- 
--add_executable(xapp_kpm_moni 
-+add_executable(xapp_kpm_moni
+ add_executable(xapp_kpm_moni 
  		xapp_kpm_moni.c
 +                ../metrics_factory.c
                  ../../../../src/util/alg_ds/alg/defer.c
  		../../../../src/util/alg_ds/alg/murmur_hash_32.c
  		../../../../src/util/alg_ds/ds/assoc_container/assoc_ht_open_address.c
-@@ -15,9 +16,11 @@ add_executable(xapp_kpm_moni
+@@ -15,6 +16,7 @@ add_executable(xapp_kpm_moni
                        -pthread
                        -lsctp
                        -ldl
--		      )
 +                      -lm
-+                      )
+ 		      )
  target_compile_definitions(xapp_kpm_moni PRIVATE KPM_MEAS_LIST="${KPM_MEAS_LIST}")
  
-+
- add_executable(xapp_gtp_mac_rlc_pdcp_moni 
- 		xapp_gtp_mac_rlc_pdcp_moni.c
-                 ../../../../src/util/alg_ds/alg/defer.c
-@@ -70,7 +73,7 @@ set(UE_ID_COMMON_E2SM_SRCS
-   ../../../../src/sm/rc_sm/ie/asn/UEID-NG-ENB.c
- )
- 
--add_executable(xapp_rc_moni 
-+add_executable(xapp_rc_moni
-                xapp_rc_moni.c
-                ${UE_ID_COMMON_E2SM_SRCS}
-                ../../../../src/util/alg_ds/alg/defer.c
-@@ -85,3 +88,51 @@ target_link_libraries(xapp_rc_moni
+@@ -85,3 +87,51 @@ target_link_libraries(xapp_rc_moni
                       -lsctp
                       -ldl
                       )

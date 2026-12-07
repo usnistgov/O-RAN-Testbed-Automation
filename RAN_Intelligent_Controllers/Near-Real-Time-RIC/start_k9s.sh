@@ -28,9 +28,19 @@
 # damage to property. The software developed by NIST employees is not subject to
 # copyright protection within the United States.
 
-if [ ! $(command -v k9s) ]; then
+# Script directory from the called path, including symlinks
+SCRIPT_DIR="$(cd "$(dirname "$0")" >/dev/null 2>&1 && pwd)"
+
+if ! command -v k9s &>/dev/null; then
     echo "Installing k9s..."
-    sudo ./install_scripts/install_k9s.sh
+    if ! sudo "$SCRIPT_DIR/install_scripts/install_k9s.sh"; then
+        echo "Failed to install k9s." >&2
+        exit 1
+    fi
+    if ! command -v k9s &>/dev/null; then
+        echo "k9s is still not available after installation." >&2
+        exit 1
+    fi
 fi
 
 echo "The Kubernetes cluster manager is starting up..."

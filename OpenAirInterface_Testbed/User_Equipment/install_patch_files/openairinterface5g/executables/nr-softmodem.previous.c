@@ -61,16 +61,17 @@ unsigned short config_frames[4] = {2,9,11,13};
 #include "intertask_interface.h"
 #include "nfapi/oai_integration/vendor_ext.h"
 #include "nfapi_nr_interface_scf.h"
+#include "nfapi/open-nFAPI/fapi/inc/nr_fapi_p5_utils.h"
 #include "ngap_gNB.h"
 #include "nr-softmodem-common.h"
 #include "openair2/E1AP/e1ap_common.h"
-#include "pdcp.h"
+#include "openair2/LAYER2/nr_pdcp/nr_pdcp_oai_api.h"
 #include "s1ap_eNB.h"
 #include "sctp_eNB_task.h"
 #include "system.h"
 #include "time_meas.h"
 #include "utils.h"
-#include "x2ap_eNB.h"
+#include "openair2/X2AP/x2ap_eNB.h"
 #include "openair1/SCHED_NR/sched_nr.h"
 #include "openair2/SDAP/nr_sdap/nr_sdap.h"
 #include "openair3/NRPPA/nrppa_gNB.h"
@@ -90,8 +91,6 @@ uint64_t downlink_frequency[MAX_NUM_CCs][4];
 int64_t uplink_frequency_offset[MAX_NUM_CCs][4];
 char *uecap_file;
 
-double cpuf;
-
 /*------------------------------------------------------------------------*/
 
 unsigned int build_rflocal(int txi, int txq, int rxi, int rxq) {
@@ -101,65 +100,6 @@ unsigned int build_rfdc(int dcoff_i_rxfe, int dcoff_q_rxfe) {
   return (dcoff_i_rxfe + (dcoff_q_rxfe<<8));
 }
 
-
-#define KNRM  "\x1B[0m"
-#define KRED  "\x1B[31m"
-#define KGRN  "\x1B[32m"
-#define KBLU  "\x1B[34m"
-#define RESET "\033[0m"
-
-void exit_function(const char *file, const char *function, const int line, const char *s, const int assert)
-{
-  int ru_id;
-
-  if (s != NULL) {
-    printf("%s:%d %s() Exiting OAI softmodem: %s\n",file,line, function, s);
-  }
-
-  if (RC.ru == NULL)
-    exit(-1); // likely init not completed, prevent crash or hang, exit now...
-
-  // Signal worker threads (ru_thread, L1) to stop before tearing down the radio
-  oai_exit = 1;
-
-  for (ru_id=0; ru_id<RC.nb_RU; ru_id++) {
-    if (RC.ru[ru_id] == NULL) {
-      continue;
-    }
-    if (RC.ru[ru_id]->ifdevice.trx_stop_func) {
-      RC.ru[ru_id]->ifdevice.trx_stop_func(&RC.ru[ru_id]->ifdevice);
-      RC.ru[ru_id]->ifdevice.trx_stop_func = NULL;
-    }
-    if (RC.ru[ru_id]->rfdevice.trx_stop_func) {
-      RC.ru[ru_id]->rfdevice.trx_stop_func(&RC.ru[ru_id]->rfdevice);
-      RC.ru[ru_id]->rfdevice.trx_stop_func = NULL;
-    }
-    if (RC.ru[ru_id]->rfdevice.trx_end_func) {
-      if (RC.ru[ru_id]->rfdevice.trx_get_stats_func) {
-        RC.ru[ru_id]->rfdevice.trx_get_stats_func(&RC.ru[ru_id]->rfdevice);
-        RC.ru[ru_id]->rfdevice.trx_get_stats_func = NULL;
-      }
-      RC.ru[ru_id]->rfdevice.trx_end_func(&RC.ru[ru_id]->rfdevice);
-      RC.ru[ru_id]->rfdevice.trx_end_func = NULL;
-    }
-
-    if (RC.ru[ru_id] && RC.ru[ru_id]->ifdevice.trx_end_func) {
-      if (RC.ru[ru_id]->ifdevice.trx_get_stats_func) {
-        RC.ru[ru_id]->ifdevice.trx_get_stats_func(&RC.ru[ru_id]->ifdevice);
-        RC.ru[ru_id]->ifdevice.trx_get_stats_func = NULL;
-      }
-      RC.ru[ru_id]->ifdevice.trx_end_func(&RC.ru[ru_id]->ifdevice);
-      RC.ru[ru_id]->ifdevice.trx_end_func = NULL;
-    }
-  }
-
-  if (assert) {
-    abort();
-  } else {
-    sleep(1); // allow nr-softmodem threads to exit first
-    exit(EXIT_SUCCESS);
-  }
-}
 
 static int create_gNB_tasks(ngran_node_t node_type, configmodule_interface_t *cfg)
 {
@@ -171,14 +111,17 @@ static int create_gNB_tasks(ngran_node_t node_type, configmodule_interface_t *cf
   LOG_D(PHY, "%s() Task ready initialize structures\n", __FUNCTION__);
 
 #ifdef ENABLE_AERIAL
-  AssertFatal(NFAPI_MODE == NFAPI_MODE_AERIAL,"Can only be run with '--nfapi AERIAL' when compiled with AERIAL support, if you want to run other (n)FAPI modes, please run ./build_oai without -w AERIAL");
+  if (NODE_IS_DU(node_type) || NODE_IS_MONOLITHIC(node_type)) {
+    AssertFatal(NFAPI_MODE == NFAPI_MODE_AERIAL,
+                "Can only be run with '--nfapi AERIAL' when compiled with AERIAL support, if you want to run other (n)FAPI modes, "
+                "please run ./build_oai without -w AERIAL");
+  }
 #endif
 
   RCconfig_verify(cfg, node_type);
 
-  nr_cell_sched_t *cell = NULL; // This is still assuming RC.nb_nr_macrlc_inst is always 1, need to find a better way when RC.nb_nr_macrlc_inst is > 1
   if (RC.nb_nr_macrlc_inst > 0)
-    RCconfig_nr_macrlc(cfg, &cell);
+    RCconfig_nr_macrlc(cfg);
 
   if (RC.nb_nr_L1_inst > 0) {
     int ret = l1_north_init_gNB();
@@ -301,19 +244,6 @@ static void get_options(configmodule_interface_t *cfg)
   CONFIG_CLEARRTFLAG(CONFIG_NOEXITONHELP);
 }
 
-void wait_RUs(void) {
-  LOG_D(PHY, "Waiting for RUs to be configured ... RC.ru_mask:%02lx\n", RC.ru_mask);
-  // wait for all RUs to be configured over fronthaul
-  pthread_mutex_lock(&RC.ru_mutex);
-
-  while (RC.ru_mask>0) {
-    pthread_cond_wait(&RC.ru_cond,&RC.ru_mutex);
-  }
-
-  pthread_mutex_unlock(&RC.ru_mutex);
-  LOG_D(PHY, "RUs configured\n");
-}
-
 void wait_gNBs(void) {
   int i;
   int waiting=1;
@@ -392,6 +322,7 @@ int stop_L1(module_id_t gnb_id)
 
   for (int inst = 0; inst < RC.nb_nr_L1_inst; inst++) {
     phy_free_nr_gNB(RC.gNB[inst]);
+    free_config_request(&RC.gNB[inst]->gNB_config);
   }
 
   RC.gNB[gnb_id]->configured = 0;
@@ -412,7 +343,8 @@ int start_L1L2(module_id_t gnb_id, nr_cell_sched_t *cell)
   /* update config */
   gNB_MAC_INST *mac = RC.nrmac[gnb_id];
   NR_ServingCellConfigCommon_t *scc = cell->common_channels.ServingCellConfigCommon;
-  nr_mac_config_scc(mac, cell, scc, &cell->radio_config);
+  nr_mac_cell_config_scc(cell, scc, &cell->radio_config);
+  nr_mac_send_config_req(mac, &cell->config, nr_mac_get_cell_phy_id(mac, cell));
 
   NR_BCCH_BCH_Message_t *mib = cell->common_channels.mib;
   const NR_BCCH_DL_SCH_Message_t *sib1 = cell->common_channels.sib1;
@@ -427,8 +359,6 @@ int start_L1L2(module_id_t gnb_id, nr_cell_sched_t *cell)
 
   init_NR_RU(config_get_if(), NULL);
 
-  start_NR_RU();
-  wait_RUs();
   init_eNB_afterRU();
   LOG_I(GNB_APP, "Sending sync to all threads\n");
   pthread_mutex_lock(&sync_mutex);
@@ -454,11 +384,12 @@ static void initialize_agent(ngran_node_t node_type, e2_agent_args_t oai_args)
   AssertFatal(oai_args.sm_dir != NULL , "Please, specify the directory where the SMs are located in the config file, i.e., add in config file the next line: e2_agent = {near_ric_ip_addr = \"127.0.0.1\"; sm_dir = \"/usr/local/lib/flexric/\");} ");
   AssertFatal(oai_args.ip != NULL , "Please, specify the IP address of the nearRT-RIC in the config file, i.e., e2_agent = {near_ric_ip_addr = \"127.0.0.1\"; sm_dir = \"/usr/local/lib/flexric/\"");
 
-  printf("After RCconfig_NR_E2agent %s %s \n",oai_args.sm_dir, oai_args.ip  );
+  printf("After RCconfig_NR_E2agent %s %s %u \n", oai_args.sm_dir, oai_args.ip, oai_args.port);
 
   fr_args_t args = {0};
   memcpy(args.ip, oai_args.ip, FR_IP_ADDRESS_LEN);
   memcpy(args.libs_dir, oai_args.sm_dir, FR_CONF_FILE_LEN);
+  args.e2ap_port = oai_args.port;
 
   sleep(1);
   const gNB_RRC_INST* rrc = RC.nrrrc[0];
@@ -503,7 +434,8 @@ int main( int argc, char **argv ) {
 
   ///static configuration for NR at the moment
   if ((uniqCfg = load_configmodule(argc, argv, CONFIG_ENABLECMDLINEONLY)) == NULL || CONFIG_ISFLAGSET(CONFIG_ABORT)) {
-    exit_fun("[SOFTMODEM] Error, configuration module init failed\n");
+    fprintf(stderr, "configuration module init failed\n");
+    return 1;
   }
 
   set_softmodem_sighandler();
@@ -533,7 +465,6 @@ int main( int argc, char **argv ) {
 #endif
   set_taus_seed (0);
 
-  cpuf=get_cpu_freq_GHz();
   itti_init(TASK_MAX, tasks_info);
   // initialize mscgen log after ITTI
   init_opt();
@@ -608,18 +539,6 @@ int main( int argc, char **argv ) {
   // start the main threads
 
   wait_gNBs();
-  int sl_ahead = NFAPI_MODE == NFAPI_MODE_AERIAL ? 0 : 6;
-  if (RC.nb_RU >0) {
-    init_NR_RU(uniqCfg, get_softmodem_params()->rf_config_file);
-
-    for (ru_id=0; ru_id<RC.nb_RU; ru_id++) {
-      RC.ru[ru_id]->rf_map.card=0;
-      RC.ru[ru_id]->rf_map.chain = CC_id;
-      if (ru_id==0) sl_ahead = RC.ru[ru_id]->sl_ahead;	
-      else AssertFatal(RC.ru[ru_id]->sl_ahead != RC.ru[0]->sl_ahead,"RU %d has different sl_ahead %d than RU 0 %d\n",ru_id,RC.ru[ru_id]->sl_ahead,RC.ru[0]->sl_ahead);
-    }
-    
-  }
 
   if (NFAPI_MODE != NFAPI_MODE_PNF)
     config_sync_var = 0;
@@ -639,25 +558,29 @@ int main( int argc, char **argv ) {
 
 #endif // E2_AGENT
 
-  // wait for F1 Setup Response before starting L1 for real
+  // wait F1 Setup Response before starting radio
+  // especially important when using 7.2 M-plane (carriers should not be activated before DU initialized the cell)
   if (NFAPI_MODE != NFAPI_MODE_PNF && (NODE_IS_DU(node_type) || NODE_IS_MONOLITHIC(node_type)))
     wait_f1_setup_response();
 
-  if (RC.nb_RU > 0)
-    start_NR_RU();
+  if (RC.nb_RU >0) {
+    init_NR_RU(uniqCfg, get_softmodem_params()->rf_config_file);
 
-  if (NFAPI_MODE == NFAPI_MODE_PNF) {
-    wait_RUs();
-    config_sync_var = 0;
+    for (ru_id=0; ru_id<RC.nb_RU; ru_id++) {
+      RC.ru[ru_id]->rf_map.card=0;
+      RC.ru[ru_id]->rf_map.chain = CC_id;
+    }
   }
 
-#ifdef ENABLE_AERIAL
-  gNB_MAC_INST *nrmac = RC.nrmac[0];
-  nvIPC_Init(nrmac->nvipc_params_s);
-#endif
+  if (NFAPI_MODE == NFAPI_MODE_PNF)
+    config_sync_var = 0;
 
-  for (int idx = 0; idx < RC.nb_nr_L1_inst; idx++)
-    RC.gNB[idx]->if_inst->sl_ahead = sl_ahead;
+#ifdef ENABLE_AERIAL
+  if (NFAPI_MODE == NFAPI_MODE_AERIAL && (NODE_IS_DU(node_type) || NODE_IS_MONOLITHIC(node_type))) {
+    gNB_MAC_INST *nrmac = RC.nrmac[0];
+    nvIPC_Init(nrmac->nvipc_params_s);
+  }
+#endif
 
   if (NFAPI_MODE==NFAPI_MODE_PNF) {
     wait_nfapi_init();
@@ -681,9 +604,6 @@ int main( int argc, char **argv ) {
   }
 
   if (RC.nb_nr_L1_inst > 0) {
-    wait_RUs();
-    // once all RUs are ready initialize the rest of the gNBs ((dependence on final RU parameters after configuration)
-
     if (IS_SOFTMODEM_DOSCOPE) {
       sleep(1);
       scopeParms_t p;
@@ -723,7 +643,6 @@ int main( int argc, char **argv ) {
     stop_L1(0);
 
   if (RC.nb_nr_macrlc_inst > 0) {
-    DevAssert(RC.nb_nr_macrlc_inst == 1);
     mac_top_destroy_gNB(RC.nrmac[0]);
   }
 

@@ -1,33 +1,29 @@
 diff --git a/test/agent-ric/test_near_ric.c b/test/agent-ric/test_near_ric.c
-index 6ab56863..98178883 100644
+index afcaadb4..974d8a4b 100644
 --- a/test/agent-ric/test_near_ric.c
 +++ b/test/agent-ric/test_near_ric.c
-@@ -238,10 +238,19 @@ int main(int argc, char *argv[])
+@@ -3,6 +3,7 @@
+  */
  
-   // Parse arguments
-   init_agent_api( mcc, mnc, mnc_digit_len, nb_id, cu_du_id, ran_type, io, &args);
--  sleep(1);
--
--  e2_nodes_api_t e2_nodes = e2_nodes_near_ric_api();
--  assert(e2_nodes.len > 0 && "No E2 Nodes connected");
-+  e2_nodes_api_t e2_nodes = {0};
-+  for(size_t elapsed_ms = 0; elapsed_ms < 10000 && e2_nodes.len == 0; elapsed_ms += 100){
-+    free_e2_nodes_api(&e2_nodes);
-+    e2_nodes = e2_nodes_near_ric_api();
-+    if(e2_nodes.len == 0)
-+      usleep(100000);
-+  }
-+  if(e2_nodes.len == 0){
-+    fprintf(stderr, "No E2 Nodes connected after 10 seconds\n");
-+    stop_agent_api();
-+    stop_near_ric_api();
+ #include "../src/ric/near_ric_api.h"
++#include "../src/ric/map_e2_node_sockaddr.h"
+ #include "../src/agent/e2_agent_api.h"
+ 
+ #include "../rnd/fill_rnd_data_gtp.h"                  
+@@ -226,6 +227,16 @@ int main(int argc, char *argv[])
+ {
+   init_rnd_seed(NULL);
+ 
++  map_e2_node_sockaddr_t disconnected = {0};
++  init_map_e2_node_sad(&disconnected);
++  global_e2_node_id_t missing = {0};
++  sctp_info_t address = {0};
++  if (find_map_e2_node_sad(&disconnected, &missing, &address)) {
++    fprintf(stderr, "Disconnected E2 node unexpectedly had an SCTP association\n");
 +    return EXIT_FAILURE;
 +  }
- 
-   global_e2_node_id_t const* id = &e2_nodes.n[0].id;
- 
-@@ -326,4 +335,3 @@ int main(int argc, char *argv[])
- 
-   printf("Test communicating E2-Agent and Near-RIC run SUCCESSFULLY\n");
- }
--
++  free_map_e2_node_sad(&disconnected);
++
+   // Init the Agent
+   const int mcc = 208; 
+   const int mnc = 92; 

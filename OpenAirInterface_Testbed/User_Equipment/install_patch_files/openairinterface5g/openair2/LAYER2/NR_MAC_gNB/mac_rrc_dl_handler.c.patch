@@ -1,34 +1,195 @@
 diff --git a/openair2/LAYER2/NR_MAC_gNB/mac_rrc_dl_handler.c b/openair2/LAYER2/NR_MAC_gNB/mac_rrc_dl_handler.c
-index 5ca30886d0..c63d62d33f 100644
+index 87db50833c..bf4a299fec 100644
 --- a/openair2/LAYER2/NR_MAC_gNB/mac_rrc_dl_handler.c
 +++ b/openair2/LAYER2/NR_MAC_gNB/mac_rrc_dl_handler.c
-@@ -573,9 +573,26 @@ static NR_UE_info_t *create_new_UE(gNB_MAC_INST *mac, nr_cell_sched_t *cell, uin
+@@ -581,9 +581,17 @@ static NR_UE_info_t *create_new_UE(gNB_MAC_INST *mac,
+ 
+   f1_ue_data_t new_ue_data = {.secondary_ue = cu_id};
+   bool success = du_add_f1_ue_data(rnti, &new_ue_data);
+-  DevAssert(success);
++  if (!success) {
++    LOG_E(NR_MAC, "Cannot add DU F1 mapping for RNTI %04x/CU UE ID %u (mapping exists: %d)\n", rnti, cu_id, du_exists_f1_ue_data(rnti));
++    return NULL;
++  }
+   NR_UE_info_t *UE = get_new_nr_ue_inst(&mac->UE_info.uid_allocator, rnti, NULL, cell);
+-  AssertFatal(UE->uid < MAX_MOBILES_PER_GNB, "cannot create UE context, UE context setup failure not implemented\n");
++  if (UE->uid >= MAX_MOBILES_PER_GNB) {
++    LOG_E(NR_MAC, "Cannot create UE context for CU UE ID %u: no UE slots available\n", cu_id);
++    du_remove_f1_ue_data(rnti);
++    release_nr_ue_inst(&mac->UE_info.uid_allocator, UE);
++    return NULL;
++  }
+ 
+   NR_CellGroupConfig_t *cellGroupConfig = NULL;
+   NR_COMMON_channels_t *cc = &cell->common_channels;
+@@ -620,9 +628,29 @@ static NR_UE_info_t *create_new_UE(gNB_MAC_INST *mac,
      DevAssert(res);
    } else {
-     if (!add_new_UE_RA(mac, UE)) {
--      delete_nr_ue_data(UE, &mac->UE_info.uid_allocator);
+     if (!add_new_ra_ue(&mac->UE_info, UE)) {
+-      release_nr_ue_inst(&mac->UE_info.uid_allocator, UE);
 -      LOG_E(NR_MAC, "UE list full while creating new UE\n");
 -      return NULL;
 +      bool released_cbra = false;
-+      UE_iterator(mac->UE_info.access_ue_list, access_UE) {
++      FOR_EACH_RA_UE(&mac->UE_info, access_UE) {
 +        NR_RA_t *ra = access_UE->ra;
-+        if (ra->cfra || ra->ra_state > nrRA_Msg3_retransmission)
-+          continue;
++        if (ra->cfra || ra->ra_state > nrRA_Msg3_retransmission) continue;
 +
-+        LOG_W(NR_MAC,
-+              "RA list full: releasing early CBRA UE %04x for CU-requested UE %04x\n",
-+              access_UE->rnti,
-+              UE->rnti);
-+        nr_release_ra_UE(mac, access_UE->rnti);
++        LOG_W(NR_MAC, "RA list full: releasing early CBRA UE %04x for CU-requested UE %04x\n", access_UE->rnti, UE->rnti);
++        rnti_t discarded_rnti = access_UE->rnti;
++        if (du_exists_f1_ue_data(discarded_rnti)) {
++          nr_mac_request_release_ue(mac, access_UE);
++          du_remove_f1_ue_data(discarded_rnti);
++        }
++        remove_ra_ue(&mac->UE_info, discarded_rnti);
++        release_nr_ue_inst(&mac->UE_info.uid_allocator, access_UE);
 +        released_cbra = true;
 +        break;
 +      }
 +
-+      if (!released_cbra || !add_new_UE_RA(mac, UE)) {
-+        delete_nr_ue_data(UE, &mac->UE_info.uid_allocator);
++      if (!released_cbra || !add_new_ra_ue(&mac->UE_info, UE)) {
++        du_remove_f1_ue_data(UE->rnti);
++        release_nr_ue_inst(&mac->UE_info.uid_allocator, UE);
 +        LOG_E(NR_MAC, "UE list full while creating new UE\n");
 +        return NULL;
 +      }
      }
      nr_mac_prepare_ra_ue(mac, cell, UE);
  
+@@ -720,9 +748,19 @@ void ue_context_setup_request(const f1ap_ue_context_setup_req_t *req)
+ {
+   const bool is_SA = IS_SA_MODE(get_softmodem_params());
+   gNB_MAC_INST *mac = RC.nrmac[0];
+-  // TODO: Add proper error handling
+   nr_cell_sched_t *cell = nr_mac_get_cell_by_cgi(mac, req->plmn, req->nr_cellid);
+-  AssertFatal(cell != NULL, "cell with CGI (cellid=%lu) not found\n", req->nr_cellid);
++  if (!cell) {
++    LOG_E(NR_MAC, "UE Context Setup: cell with CGI (cellid=%lu) not found\n", req->nr_cellid);
++    f1ap_ue_context_setup_fail_t fail = {
++        .gNB_CU_ue_id = req->gNB_CU_ue_id,
++        .has_gNB_DU_ue_id = req->gNB_DU_ue_id != NULL,
++        .gNB_DU_ue_id = req->gNB_DU_ue_id ? *req->gNB_DU_ue_id : 0,
++        .cause = F1AP_CAUSE_RADIO_NETWORK,
++        .cause_value = F1AP_CauseRadioNetwork_cell_not_available
++    };
++    mac->mac_rrc.ue_context_setup_failure(&fail);
++    return;
++  }
+ 
+   f1ap_ue_context_setup_resp_t resp = {
+     .gNB_CU_ue_id = req->gNB_CU_ue_id,
+@@ -738,7 +776,7 @@ void ue_context_setup_request(const f1ap_ue_context_setup_req_t *req)
+   NR_CellGroupConfig_t *source_cg = NULL;
+   if (cu2du->ho_prep_info != NULL) {
+     get_ue_cap_and_source_cg_from_ho_prep_info(cu2du->ho_prep_info->buf, cu2du->ho_prep_info->len, &ue_cap, &source_cg);
+-  } else if (cu2du->ue_cap != NULL) {
++  } else if (cu2du->ue_cap != NULL && ue_id_provided) {
+     ue_cap = get_ue_nr_cap(*req->gNB_DU_ue_id, cu2du->ue_cap->buf, cu2du->ue_cap->len);
+   }
+   NR_MeasurementTimingConfiguration_t *mtc = NULL;
+@@ -766,10 +804,22 @@ void ue_context_setup_request(const f1ap_ue_context_setup_req_t *req)
+     DevAssert(is_SA);
+     UE = find_connected_nr_ue(&mac->UE_info, *req->gNB_DU_ue_id);
+   }
+-  /* create_new_UE() returns NULL if no RNTI is available or the RA list is full
+-   * (e.g. many simultaneous handovers into this cell), find_connected_nr_ue() if the CU
+-   * sent an unknown gNB_DU_ue_id: check here, before any dereference below */
+-  AssertFatal(UE, "no UE found or could not be created, but UE Context Setup Failed not implemented\n");
++  if (!UE) {
++    NR_SCHED_UNLOCK(&mac->sched_lock);
++    f1ap_ue_context_setup_fail_t fail = {
++        .gNB_CU_ue_id = req->gNB_CU_ue_id,
++        .has_gNB_DU_ue_id = ue_id_provided,
++        .gNB_DU_ue_id = ue_id_provided ? *req->gNB_DU_ue_id : 0,
++        .cause = F1AP_CAUSE_RADIO_NETWORK,
++        .cause_value = ue_id_provided ? F1AP_CauseRadioNetwork_unknown_or_already_allocated_gnb_du_ue_f1ap_id : F1AP_CauseRadioNetwork_no_radio_resources_available
++    };
++    mac->mac_rrc.ue_context_setup_failure(&fail);
++    ASN_STRUCT_FREE(asn_DEF_NR_CellGroupConfig, source_cg);
++    ASN_STRUCT_FREE(asn_DEF_NR_CG_ConfigInfo, cg_configinfo);
++    ASN_STRUCT_FREE(asn_DEF_NR_MeasurementTimingConfiguration, mtc);
++    ASN_STRUCT_FREE(asn_DEF_NR_UE_NR_Capability, ue_cap);
++    return;
++  }
+   resp.gNB_DU_ue_id = UE->rnti;
+   if (!ue_id_provided) {
+     /* new UE: report the C-RNTI we allocated back to the CU */
+@@ -1115,9 +1165,16 @@ void ue_context_release_command(const f1ap_ue_context_rel_cmd_t *cmd)
+   NR_SCHED_LOCK(&mac->sched_lock);
+   NR_UE_info_t *UE = find_connected_nr_ue(&mac->UE_info, cmd->gNB_DU_ue_id);
+   UE = UE ? UE : find_ra_ue(&mac->UE_info, cmd->gNB_DU_ue_id);
+-  if (UE == NULL) {
++  f1_ue_data_t mapped_ue;
++  bool has_mapping = du_try_get_f1_ue_data(cmd->gNB_DU_ue_id, &mapped_ue);
++  if (!UE || !has_mapping || mapped_ue.secondary_ue != cmd->gNB_CU_ue_id) {
++    /* Ignore stale release commands for reused RNTIs and only clean up a matching orphaned mapping*/
++    if (!UE && has_mapping && mapped_ue.secondary_ue == cmd->gNB_CU_ue_id) {
++      du_remove_f1_ue_data(cmd->gNB_DU_ue_id);
++      nr_rlc_remove_ue(cmd->gNB_DU_ue_id);
++    }
+     NR_SCHED_UNLOCK(&mac->sched_lock);
+-    LOG_W(NR_MAC, "UE Context Release Command for unknown RNTI %04x/CU UE ID %d\n", cmd->gNB_DU_ue_id, cmd->gNB_CU_ue_id);
++    LOG_W(NR_MAC, "UE Context Release Command for absent/stale RNTI %04x/CU UE ID %d (mapped CU UE ID %d)\n", cmd->gNB_DU_ue_id, cmd->gNB_CU_ue_id, has_mapping ? (int)mapped_ue.secondary_ue : -1);
+     f1ap_ue_context_rel_cplt_t complete = {
+         .gNB_CU_ue_id = cmd->gNB_CU_ue_id,
+         .gNB_DU_ue_id = cmd->gNB_DU_ue_id,
+@@ -1200,6 +1257,8 @@ static void process_reestablishment(gNB_MAC_INST *mac, uint32_t new_dl_rrc_id, u
+   if (f1inst >= 0) // we actually use F1-U
+     gtpv1u_update_ue_id(f1inst, old_dl_rrc_id, new_dl_rrc_id);
+ 
++  du_remove_f1_ue_data(old_dl_rrc_id);
++
+   /* Per TS 38.331 5.3.7.2: the UE releases the spCellConfig, so we drop it
+    * from the current configuration. It will be reapplied when the
+    * reconfiguration has succeeded (indicated by the CU).
+@@ -1250,11 +1309,30 @@ void dl_rrc_message_transfer(const f1ap_dl_rrc_message_t *dl_rrc)
+         dl_rrc->srb_id);
+ 
+   gNB_MAC_INST *mac = RC.nrmac[0];
+-  if (!du_exists_f1_ue_data(dl_rrc->gNB_DU_ue_id)) {
++  NR_SCHED_LOCK(&mac->sched_lock);
++  NR_UE_info_t *UE = find_connected_nr_ue(&mac->UE_info, dl_rrc->gNB_DU_ue_id);
++  UE = UE ? UE : find_ra_ue(&mac->UE_info, dl_rrc->gNB_DU_ue_id);
++  if (!UE) {
++    LOG_W(NR_MAC, "Discarding DL RRC Message Transfer for unknown RNTI %04x/CU UE ID %d\n", dl_rrc->gNB_DU_ue_id, dl_rrc->gNB_CU_ue_id);
++    NR_SCHED_UNLOCK(&mac->sched_lock);
++    return;
++  }
++
++  f1_ue_data_t mapped_ue;
++  if (!du_try_get_f1_ue_data(dl_rrc->gNB_DU_ue_id, &mapped_ue)) {
+     LOG_D(NR_MAC, "No CU UE ID stored for UE RNTI %04x, adding CU UE ID %d\n", dl_rrc->gNB_DU_ue_id, dl_rrc->gNB_CU_ue_id);
+     f1_ue_data_t new_ue_data = {.secondary_ue = dl_rrc->gNB_CU_ue_id};
+-    bool success = du_add_f1_ue_data(dl_rrc->gNB_DU_ue_id, &new_ue_data);
+-    DevAssert(success);
++    if (!du_add_f1_ue_data(dl_rrc->gNB_DU_ue_id, &new_ue_data)) {
++      LOG_E(NR_MAC, "Cannot add DU F1 mapping for DL RRC RNTI %04x/CU UE ID %d\n", dl_rrc->gNB_DU_ue_id, dl_rrc->gNB_CU_ue_id);
++      NR_SCHED_UNLOCK(&mac->sched_lock);
++      return;
++    }
++    mapped_ue = new_ue_data;
++  }
++  if (mapped_ue.secondary_ue != dl_rrc->gNB_CU_ue_id) {
++    LOG_W(NR_MAC, "Discarding DL RRC Message Transfer for RNTI %04x/CU UE ID %d: mapped CU UE ID is %u\n", dl_rrc->gNB_DU_ue_id, dl_rrc->gNB_CU_ue_id, mapped_ue.secondary_ue);
++    NR_SCHED_UNLOCK(&mac->sched_lock);
++    return;
+   }
+ 
+   /* Per TS 38.473: "The DL RRC MESSAGE TRANSFER message shall include, if available,
+@@ -1267,14 +1345,14 @@ void dl_rrc_message_transfer(const f1ap_dl_rrc_message_t *dl_rrc)
+    * with the old gNB-DU UE F1AP ID." */
+   if (dl_rrc->old_gNB_DU_ue_id != NULL) {
+     if (*dl_rrc->old_gNB_DU_ue_id != dl_rrc->gNB_DU_ue_id) {
+-      NR_SCHED_LOCK(&mac->sched_lock);
+       process_reestablishment(mac, dl_rrc->gNB_DU_ue_id, *dl_rrc->old_gNB_DU_ue_id);
+-      NR_SCHED_UNLOCK(&mac->sched_lock);
+-    } else
++    } else {
+       LOG_E(NR_MAC, "Current and old gNB DU UE ID are the same (%04x), cannot do reestablishment\n", dl_rrc->gNB_DU_ue_id);
++    }
+   }
+   /* the DU ue id is the RNTI */
+   nr_rlc_srb_recv_sdu(dl_rrc->gNB_DU_ue_id, dl_rrc->srb_id, dl_rrc->rrc_container, dl_rrc->rrc_container_length);
++  NR_SCHED_UNLOCK(&mac->sched_lock);
+ }
+ 
+ /** @brief For CN-initiated Paging, enqueue one MAC record per F1AP/NGAP Paging.

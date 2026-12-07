@@ -1,0 +1,23 @@
+diff --git a/src/ric/map_e2_node_sockaddr.h b/src/ric/map_e2_node_sockaddr.h
+index 4e205055..32e4d4c6 100644
+--- a/src/ric/map_e2_node_sockaddr.h
++++ b/src/ric/map_e2_node_sockaddr.h
+@@ -15,6 +15,7 @@
+ 
+ #include <netinet/in.h>
+ #include <pthread.h>
++#include <stdbool.h>
+ 
+ typedef struct{
+ //  assoc_rb_tree_t tree; // key: global_e2_node_id_t | value: sctp_info_t     
+@@ -36,9 +37,7 @@ void add_map_e2_node_sad(map_e2_node_sockaddr_t* m, global_e2_node_id_t const* i
+ 
+ global_e2_node_id_t* rm_map_sad_e2_node(map_e2_node_sockaddr_t* m, sctp_info_t const* s);
+ 
+-sctp_info_t find_map_e2_node_sad(map_e2_node_sockaddr_t* m, global_e2_node_id_t const* id);
+-
+-sctp_info_t find_map_e2_node_sad(map_e2_node_sockaddr_t * m, global_e2_node_id_t const* id);
++bool find_map_e2_node_sad(map_e2_node_sockaddr_t* m, global_e2_node_id_t const* id, sctp_info_t* out);
+ 
+ #endif
+ 

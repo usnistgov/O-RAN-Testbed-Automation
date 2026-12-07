@@ -36,20 +36,28 @@ set -e
 # Script directory from the called path, including symlinks
 SCRIPT_DIR="$(cd "$(dirname "$0")" >/dev/null 2>&1 && pwd)"
 PARENT_DIR=$(dirname "$SCRIPT_DIR")
+BASE_DIR=$(dirname "$PARENT_DIR")
 cd "$PARENT_DIR"
 
 GNB_CONFIG="configs/gnb.yaml"
-UE_CONFIG_DIR="../User_Equipment/configs"
+USE_DURANTA_UE=false
 CHANNEL_EMULATOR_ONLY=false
 UE_NUMBERS=()
 CELL_NUMBERS=()
 ERRORS=()
 
+if [[ "$USE_DURANTA_UE" == "true" ]] && [[ "$(basename "$BASE_DIR")" != "OpenAirInterface_Testbed" ]]; then
+    UE_DIR="$BASE_DIR/OpenAirInterface_Testbed/User_Equipment"
+else
+    UE_DIR="$BASE_DIR/User_Equipment"
+fi
+UE_CONFIG_DIR="$UE_DIR/configs"
+
 usage() {
     echo "Usage: $0 [--channel-emulator-only] [--ues <ue_numbers>] [--cells <cell_numbers>]"
 }
 
-while [ $# -gt 0 ]; do
+while [[ $# -gt 0 ]]; do
     case "$1" in
     -h | --help)
         usage
@@ -210,8 +218,8 @@ for UE_NUMBER in "${UE_NUMBERS[@]}"; do
         continue
     fi
     read -r CHANNEL_EMULATOR_UE_NUMBER CHANNEL_EMULATOR_UE_RX_PORT CHANNEL_EMULATOR_UE_TX_PORT CHANNEL_EMULATOR_UE_IP CHANNEL_EMULATOR_HOST_IP <<<"$CHANNEL_EMULATOR_UE_CONFIG"
-    EXPECTED_HOST_IP=$("$PARENT_DIR/../User_Equipment/install_scripts/get_ue_namespace_ip.sh" host "$UE_NUMBER")
-    EXPECTED_UE_IP=$("$PARENT_DIR/../User_Equipment/install_scripts/get_ue_namespace_ip.sh" ue "$UE_NUMBER")
+    EXPECTED_HOST_IP=$("$UE_DIR/install_scripts/get_ue_namespace_ip.sh" host "$UE_NUMBER")
+    EXPECTED_UE_IP=$("$UE_DIR/install_scripts/get_ue_namespace_ip.sh" ue "$UE_NUMBER")
 
     if [ "$CHANNEL_EMULATOR_UE_NUMBER" != "$UE_NUMBER" ]; then
         add_error "UE $UE_NUMBER: channel emulator record has UE number $CHANNEL_EMULATOR_UE_NUMBER"
@@ -234,19 +242,21 @@ for UE_NUMBER in "${UE_NUMBERS[@]}"; do
             add_error "UE $UE_NUMBER: missing $UE_CONFIG"
             continue
         fi
-        UE_DEVICE_ARGS=$(conf_section_value "$UE_CONFIG" "rf" "device_args")
-        UE_SRATE=$(conf_section_value "$UE_CONFIG" "rf" "srate")
-        if [ "$(device_arg_value "$UE_DEVICE_ARGS" "tx_port")" != "tcp://*:$EXPECTED_TX_PORT" ]; then
-            add_error "UE $UE_NUMBER: tx_port must be tcp://*:$EXPECTED_TX_PORT (got $(device_arg_value "$UE_DEVICE_ARGS" "tx_port"))"
-        fi
-        if [ "$(device_arg_value "$UE_DEVICE_ARGS" "rx_port")" != "tcp://$EXPECTED_HOST_IP:$EXPECTED_RX_PORT" ]; then
-            add_error "UE $UE_NUMBER: rx_port must be tcp://$EXPECTED_HOST_IP:$EXPECTED_RX_PORT (got $(device_arg_value "$UE_DEVICE_ARGS" "rx_port"))"
-        fi
-        if [ "$(device_arg_value "$UE_DEVICE_ARGS" "base_srate")" != "$GNB_BASE_SRATE" ]; then
-            add_error "UE $UE_NUMBER: base_srate does not match gNB base_srate (got $(device_arg_value "$UE_DEVICE_ARGS" "base_srate"))"
-        fi
-        if [ "$UE_SRATE" != "${GNB_SRATE}e6" ]; then
-            add_error "UE $UE_NUMBER: srate $UE_SRATE does not match gNB srate ${GNB_SRATE}e6 (got ${GNB_SRATE}e6)"
+        if [ "$USE_DURANTA_UE" != "true" ]; then
+            UE_DEVICE_ARGS=$(conf_section_value "$UE_CONFIG" "rf" "device_args")
+            UE_SRATE=$(conf_section_value "$UE_CONFIG" "rf" "srate")
+            if [ "$(device_arg_value "$UE_DEVICE_ARGS" "tx_port")" != "tcp://*:$EXPECTED_TX_PORT" ]; then
+                add_error "UE $UE_NUMBER: tx_port must be tcp://*:$EXPECTED_TX_PORT (got $(device_arg_value "$UE_DEVICE_ARGS" "tx_port"))"
+            fi
+            if [ "$(device_arg_value "$UE_DEVICE_ARGS" "rx_port")" != "tcp://$EXPECTED_HOST_IP:$EXPECTED_RX_PORT" ]; then
+                add_error "UE $UE_NUMBER: rx_port must be tcp://$EXPECTED_HOST_IP:$EXPECTED_RX_PORT (got $(device_arg_value "$UE_DEVICE_ARGS" "rx_port"))"
+            fi
+            if [ "$(device_arg_value "$UE_DEVICE_ARGS" "base_srate")" != "$GNB_BASE_SRATE" ]; then
+                add_error "UE $UE_NUMBER: base_srate does not match gNB base_srate (got $(device_arg_value "$UE_DEVICE_ARGS" "base_srate"))"
+            fi
+            if [ "$UE_SRATE" != "${GNB_SRATE}e6" ]; then
+                add_error "UE $UE_NUMBER: srate $UE_SRATE does not match gNB srate ${GNB_SRATE}e6 (got ${GNB_SRATE}e6)"
+            fi
         fi
     fi
 done

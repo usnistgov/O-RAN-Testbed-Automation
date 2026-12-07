@@ -37,6 +37,11 @@ fi
 SCRIPT_DIR=$(dirname "$(realpath "$0")")
 cd "$SCRIPT_DIR"
 
+if [ -n "$LD_LIBRARY_PATH" ]; then
+    LD_LIBRARY_PATH=$(echo "$LD_LIBRARY_PATH" | tr ':' '\n' | grep -v "/5G_Core_Network/open5gs/" | paste -sd: -)
+    export LD_LIBRARY_PATH
+fi
+
 # Ensure that the correct script is used
 if [ -f "options.yaml" ]; then
     CORE_TO_USE=$(yq eval '.core_to_use' options.yaml)

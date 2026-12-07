@@ -1,8 +1,8 @@
 diff --git a/src/database.py b/src/database.py
-index 121f3fa..d6b9f74 100644
+index 121f3fa..9309af3 100644
 --- a/src/database.py
 +++ b/src/database.py
-@@ -15,30 +15,26 @@
+@@ -15,11 +15,10 @@
  # ==================================================================================
  import time
  import pandas as pd
@@ -16,13 +16,8 @@ index 121f3fa..d6b9f74 100644
  
  logger = Logger(name=__name__)
  
+@@ -31,14 +30,12 @@ class DATABASE(object):
  
- class DATABASE(object):
--    r""" DATABASE takes an input as database name. It creates a client connection
-+    r"""DATABASE takes an input as database name. It creates a client connection
-       to influxDB and It reads/ writes UE data for a given dabtabase and a measurement.
- 
--
      Parameters
      ----------
 -    host: str (default='r4-influxdb.ricplt.svc.cluster.local')
@@ -39,7 +34,7 @@ index 121f3fa..d6b9f74 100644
  
      Attributes
      ----------
-@@ -48,30 +44,49 @@ class DATABASE(object):
+@@ -48,30 +45,49 @@ class DATABASE(object):
          fetched data from database
      """
  
@@ -98,7 +93,7 @@ index 121f3fa..d6b9f74 100644
              time.sleep(120)
  
      def read_data(self, train=False, valid=False, limit=False):
-@@ -82,21 +97,37 @@ class DATABASE(object):
+@@ -82,21 +98,37 @@ class DATABASE(object):
          meas: str (default='ueMeasReport')
          limit:int (defualt=False)
          """
@@ -147,7 +142,7 @@ index 121f3fa..d6b9f74 100644
          """Write data method for a given measurement
  
          Parameters
-@@ -104,34 +135,62 @@ class DATABASE(object):
+@@ -104,34 +136,62 @@ class DATABASE(object):
          meas: str (default='AD')
          """
          try:
@@ -222,7 +217,7 @@ index 121f3fa..d6b9f74 100644
                  self.thpt = cfg.get(section, "thpt")
                  self.rsrp = cfg.get(section, "rsrp")
                  self.rsrq = cfg.get(section, "rsrq")
-@@ -146,7 +205,7 @@ class DUMMY(DATABASE):
+@@ -146,7 +206,7 @@ class DUMMY(DATABASE):
  
      def __init__(self):
          super().__init__()
@@ -231,7 +226,7 @@ index 121f3fa..d6b9f74 100644
  
      def connect(self):
          return True
-@@ -157,8 +216,8 @@ class DUMMY(DATABASE):
+@@ -157,8 +217,8 @@ class DUMMY(DATABASE):
          else:
              self.data = self.ue_data.head(limit).drop(self.anomaly, axis=1)
  

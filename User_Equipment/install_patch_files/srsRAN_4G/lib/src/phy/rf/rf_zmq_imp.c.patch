@@ -1,8 +1,8 @@
 diff --git a/lib/src/phy/rf/rf_zmq_imp.c b/lib/src/phy/rf/rf_zmq_imp.c
-index 976159890..6238fb581 100644
+index 0fcfca047..03d6e12b7 100644
 --- a/lib/src/phy/rf/rf_zmq_imp.c
 +++ b/lib/src/phy/rf/rf_zmq_imp.c
-@@ -342,7 +342,7 @@ int rf_zmq_open_multi(char* args, void** h, uint32_t nof_channels)
+@@ -330,7 +330,7 @@ int rf_zmq_open_multi(char* args, void** h, uint32_t nof_channels)
  
        // log_trx_timeout
        char tmp2[RF_PARAM_LEN] = {};

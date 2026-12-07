@@ -41,10 +41,6 @@ SCRIPT_DIR=$(dirname "$(realpath "$0")")
 PARENT_DIR=$(dirname "$SCRIPT_DIR")
 cd "$PARENT_DIR"
 
-# Run a sudo command every minute to ensure script execution without user interaction
-./install_scripts/start_sudo_refresh.sh
-trap './install_scripts/stop_sudo_refresh.sh 2>/dev/null || true' EXIT
-
 if ! kubectl get pods -n ricplt | grep r4-influxdb-influxdb2 &>/dev/null; then
     echo "The InfluxDB pod is not running, installing it..."
     ./install_scripts/install_influxdb_pod.sh
@@ -124,18 +120,31 @@ if [ -z "$FIXED_DOCKER_PERMS" ]; then
     fi
 fi
 
+# Run a sudo command every minute to ensure script execution without user interaction
+"$PARENT_DIR/install_scripts/start_sudo_refresh.sh"
+trap '"$PARENT_DIR/install_scripts/stop_sudo_refresh.sh" 2>/dev/null || true' EXIT
+
+BUILD_ARGS=()
+IMPORT_ARGS=()
+case "$(uname -m)" in
+aarch64 | arm64)
+    "$PARENT_DIR/install_scripts/ensure_amd64_emulation.sh"
+    BUILD_ARGS=(--platform linux/amd64)
+    IMPORT_ARGS=(--platform linux/amd64)
+    ;;
+esac
+
 TRAFFICXAPP_NEWER_FILE=$([ -f trafficxapp.tar ] && find Dockerfile CMakeLists.txt assets src -type f -newer trafficxapp.tar -print -quit || true)
 if [ ! -f trafficxapp.tar ] || [ -n "$TRAFFICXAPP_NEWER_FILE" ]; then
-    docker build --network host -t 127.0.0.1:80/trafficxapp:latest .
+    docker build "${BUILD_ARGS[@]}" --network host -t 127.0.0.1:80/trafficxapp:latest .
     docker save -o trafficxapp.tar 127.0.0.1:80/trafficxapp:latest
     sudo chmod 755 trafficxapp.tar
     sudo chown "${SUDO_USER:-$USER}" trafficxapp.tar
-
-    # Import the image into the containerd container runtime
-    sudo ctr -n=k8s.io image import trafficxapp.tar
 else
     echo "Traffic Steering xApp (trafficxapp) is already built, skipping."
 fi
+
+sudo ctr -n=k8s.io image import "${IMPORT_ARGS[@]}" trafficxapp.tar
 
 echo "Onboarding the Traffic Steering xApp (trafficxapp)..."
 OUTPUT=$(sudo dms_cli onboard ./xapp-descriptor/config-file_updated.json ./xapp-descriptor/schema.json)

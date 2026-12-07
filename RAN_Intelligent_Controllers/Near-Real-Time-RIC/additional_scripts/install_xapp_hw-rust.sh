@@ -41,10 +41,6 @@ SCRIPT_DIR=$(dirname "$(realpath "$0")")
 PARENT_DIR=$(dirname "$SCRIPT_DIR")
 cd "$PARENT_DIR"
 
-# Run a sudo command every minute to ensure script execution without user interaction
-./install_scripts/start_sudo_refresh.sh
-trap './install_scripts/stop_sudo_refresh.sh 2>/dev/null || true' EXIT
-
 if [ "$CHART_REPO_URL" != "http://0.0.0.0:8090" ]; then
     echo "Registering the Chart Museum URL..."
     ./install_scripts/register_chart_museum_url.sh
@@ -103,20 +99,50 @@ if [ -z "$FIXED_DOCKER_PERMS" ]; then
     fi
 fi
 
-if [ ! -f hw-rust.tar ]; then
-    # Fix the Dockerfile to include RMR library paths during Rust compilation
-    sed -i 's|ENV PATH=/usr/local/cargo/bin:$PATH|ENV PATH=/usr/local/cargo/bin:$PATH\nENV LIBRARY_PATH=/usr/local/lib\nENV LD_LIBRARY_PATH=/usr/local/lib|g' Dockerfile
+# Run a sudo command every minute to ensure script execution without user interaction
+"$PARENT_DIR/install_scripts/start_sudo_refresh.sh"
+trap '"$PARENT_DIR/install_scripts/stop_sudo_refresh.sh" 2>/dev/null || true' EXIT
 
-    docker build --network host -t 127.0.0.1:80/hw-rust:latest .
+if ! git apply --reverse --check --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/hw-rust/ci/Dockerfile.patch" 2>/dev/null; then
+    git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/hw-rust/ci/Dockerfile.patch"
+fi
+git show "HEAD:ci/Dockerfile" >"$PARENT_DIR/install_patch_files/xApps/hw-rust/ci/Dockerfile.previous"
+DOCKERFILE=ci/Dockerfile
+BUILD_ARGS=()
+TARGET_ARCH=
+REBUILD_FOR_ARCH=0
+case "$(uname -m)" in
+aarch64 | arm64)
+    DOCKERFILE="$PARENT_DIR/install_patch_files/xApps/hw-rust/ci/Dockerfile.arm64"
+    TARGET_ARCH=arm64
+    BUILD_ARGS=(--platform linux/arm64)
+    ;;
+x86_64 | amd64)
+    TARGET_ARCH=amd64
+    BUILD_ARGS=(--platform linux/amd64)
+    ;;
+esac
+
+if [ -n "$TARGET_ARCH" ] && [ -f hw-rust.tar ]; then
+    IMAGE_CONFIG=$(tar -xOf hw-rust.tar manifest.json | jq -er '.[0].Config')
+    IMAGE_ARCH=$(tar -xOf hw-rust.tar "$IMAGE_CONFIG" | jq -er '.architecture')
+    if [ "$IMAGE_ARCH" != "$TARGET_ARCH" ]; then
+        REBUILD_FOR_ARCH=1
+    fi
+fi
+
+if [ ! -f hw-rust.tar ] || [ "$DOCKERFILE" -nt hw-rust.tar ] || [ "$REBUILD_FOR_ARCH" -eq 1 ]; then
+    docker build "${BUILD_ARGS[@]}" --network host -f "$DOCKERFILE" -t 127.0.0.1:80/hw-rust:latest .
+
     docker save -o hw-rust.tar 127.0.0.1:80/hw-rust:latest
     sudo chmod 755 hw-rust.tar
     sudo chown "${SUDO_USER:-$USER}" hw-rust.tar
 
-    # Import the image into the containerd container runtime
-    sudo ctr -n=k8s.io image import hw-rust.tar
 else
     echo "Hello World Rust xApp (hw-rust) is already built, skipping."
 fi
+
+sudo ctr -n=k8s.io image import hw-rust.tar
 
 echo "Onboarding the Hello World Rust xApp (hw-rust)..."
 OUTPUT=$(sudo dms_cli onboard ./config/config-file_updated.json ./config/schema.json)

@@ -74,3 +74,7 @@ fi
 if pgrep -f "[x]app_gtp_mac_rlc_pdcp_moni" >/dev/null; then
     echo "xApp GTP MAC RLC PDCP Moni: RUNNING"
 fi
+
+if pgrep -f "[x]app_handover_trigger" >/dev/null; then
+    echo "xApp Handover Trigger: RUNNING"
+fi

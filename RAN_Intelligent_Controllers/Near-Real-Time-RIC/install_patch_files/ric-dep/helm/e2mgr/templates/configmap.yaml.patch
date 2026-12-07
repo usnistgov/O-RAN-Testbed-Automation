@@ -2,8 +2,7 @@ diff --git a/helm/e2mgr/templates/configmap.yaml b/helm/e2mgr/templates/configma
 index 0973eba..81ae44c 100644
 --- a/helm/e2mgr/templates/configmap.yaml
 +++ b/helm/e2mgr/templates/configmap.yaml
-@@ -26,26 +26,28 @@ data:
-   router.txt: |
+@@ -27,24 +27,26 @@ data:
      newrt|start
      rte|1080|{{ include "common.servicename.e2mgr.rmr" .      }}.{{ include "common.namespace.platform" . }}:{{ include "common.serviceport.e2mgr.rmr.data" . }}
 -    rte|1090|{{ include "common.servicename.e2term.rmr" .     }}.{{ include "common.namespace.platform" . }}:{{ include "common.serviceport.e2term.rmr.data" . }}
@@ -40,4 +39,3 @@ index 0973eba..81ae44c 100644
 +    rte|12020|service-ricplt-e2term-rmr-alpha.{{ include "common.namespace.platform" . }}:{{ include "common.serviceport.e2term.rmr.data" . }}
      rte|20001|{{ include "common.servicename.a1mediator.rmr" . }}.{{ include "common.namespace.platform" . }}:{{ include "common.serviceport.a1mediator.rmr.data" . }}
      newrt|end
- 

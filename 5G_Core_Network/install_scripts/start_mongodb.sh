@@ -34,6 +34,8 @@ SCRIPT_DIR=$(dirname "$(realpath "$0")")
 PARENT_DIR=$(dirname "$SCRIPT_DIR")
 cd "$PARENT_DIR"
 
+MONGODB_PORT=27017
+
 if [ -f /etc/mongod.conf ]; then
     CONFIG_FILE="/etc/mongod.conf"
 elif [ -f /etc/mongod/mongod.conf ]; then
@@ -47,11 +49,11 @@ wait_for_mongodb() {
     local ATTEMPT
     for ATTEMPT in {1..30}; do
         if command -v mongosh >/dev/null 2>&1; then
-            if mongosh --host 127.0.0.1 --port 27017 --quiet --eval 'quit(db.adminCommand({ ping: 1 }).ok ? 0 : 1)' admin >/dev/null 2>&1; then
+            if mongosh --host 127.0.0.1 --port "$MONGODB_PORT" --quiet --eval 'quit(db.adminCommand({ ping: 1 }).ok ? 0 : 1)' admin >/dev/null 2>&1; then
                 return 0
             fi
         elif command -v mongo >/dev/null 2>&1; then
-            if mongo --host 127.0.0.1 --port 27017 --quiet --eval 'quit(db.adminCommand({ ping: 1 }).ok ? 0 : 1)' admin >/dev/null 2>&1; then
+            if mongo --host 127.0.0.1 --port "$MONGODB_PORT" --quiet --eval 'quit(db.adminCommand({ ping: 1 }).ok ? 0 : 1)' admin >/dev/null 2>&1; then
                 return 0
             fi
         elif sudo pgrep -x "mongod" >/dev/null 2>&1; then
@@ -60,7 +62,7 @@ wait_for_mongodb() {
         sleep 1
     done
 
-    echo "MongoDB did not become ready on 127.0.0.1:27017."
+    echo "MongoDB did not become ready on 127.0.0.1:${MONGODB_PORT}."
     return 1
 }
 
@@ -73,6 +75,13 @@ if ! getent passwd mongodb >/dev/null 2>&1; then
 fi
 sudo mkdir -p /var/lib/mongodb /var/log/mongodb
 sudo chown --recursive mongodb:mongodb /var/lib/mongodb /var/log/mongodb
+
+# If MongoDB is not running remove previous Unix socket from /tmp
+remove_previous_mongodb_socket() {
+    if [ -S "/tmp/mongodb-${MONGODB_PORT}.sock" ] && ! sudo pgrep -x "mongod" >/dev/null 2>&1; then
+        sudo rm -f -- "/tmp/mongodb-${MONGODB_PORT}.sock"
+    fi
+}
 
 # Detect if systemctl is available
 USE_SYSTEMCTL=false
@@ -94,6 +103,7 @@ if [[ "$USE_SYSTEMCTL" == "true" ]]; then
 
     echo "Checking MongoDB service..."
     if ! sudo systemctl is-active --quiet mongod; then
+        remove_previous_mongodb_socket # Remove any stale socket
         # if pgrep -f "[m]ongod" >/dev/null; then
         #     echo "Stopping existing MongoDB process..."
         #     sudo pkill -f "[m]ongod"
@@ -120,6 +130,7 @@ else
         fi
 
         echo "Starting MongoDB service..."
+        remove_previous_mongodb_socket # Remove any stale socket
         if ! sudo mongod --config "$CONFIG_FILE" --fork; then
             echo "ERROR: Failed to start MongoDB service."
             exit 1

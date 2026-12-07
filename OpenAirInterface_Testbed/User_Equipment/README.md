@@ -5,6 +5,7 @@ The following scripts operationalize a 5G User Equipment (UE) configured with Du
 ## Usage
 
 - **Compile**: Use `./full_install.sh` to build and install the UE software.
+- **Tests**: Use `./run_tests.sh` to build and run UE and gNodeB tests separately from installation.
 - **Generate Configurations**: Use `./generate_configurations.sh` to create configuration files.
   - Configuration files can be accessed and modified in the `configs` directory.
 - **Start the UE**: Use `./run.sh` to start the UE, or `./run_background.sh` to run it as a background process where the output is redirected to `logs/ue1_stdout.txt`.
@@ -31,6 +32,38 @@ To customize the SIM subscriber information or to get more information about how
 The UE software supports multiple radio configurations, including the RF Simulator (`SIMU`), ZeroMQ (`ZMQ`), and Universal Software Radio Peripheral (`USRP`). To specify the desired radio device, set the `RADIO_TYPE` variable at the beginning of both the `full_install.sh` and `generate_configurations.sh` scripts prior to compiling and installing the software.
 
 **Note:** ZMQ supports one gNodeB and one UE by default. Enable the ZeroMQ channel emulator [\[7\]][zeromq-duranta] to support multiple UEs and/or cells.
+
+## ImScope
+
+ImScope can be built for the UE by setting `USE_IMSCOPE=true` in `full_install.sh` before running it. Runtime ImScope is disabled by default. Set `USE_UE_IMSCOPE=true` in `../run.sh`, or pass `--ue-imscope` to `../run.sh`, to enable UE ImScope at runtime. The "Save IQ" button saves captured I/Q data to CSV files in `openairinterface5g/cmake_targets/ran_build/build/`. For more information, see the Duranta documentation [[8]][duranta-imscope].
+
+<details>
+<summary>Enable ImScope</summary>
+<hr>
+
+```bash
+sed -i 's/^USE_IMSCOPE=.*$/USE_IMSCOPE=true/' full_install.sh
+sed -i 's/^USE_UE_IMSCOPE=.*$/USE_UE_IMSCOPE=true/' ../run.sh
+sed -i 's/^USE_IMSCOPE=.*$/USE_IMSCOPE=true/' run.sh
+sed -i 's/^USE_IMSCOPE=.*$/USE_IMSCOPE=true/' run_gdb.sh
+```
+
+</details>
+
+<details>
+<summary>Disable ImScope (default)</summary>
+<hr>
+
+```bash
+sed -i 's/^USE_IMSCOPE=.*$/USE_IMSCOPE=false/' full_install.sh
+sed -i 's/^USE_UE_IMSCOPE=.*$/USE_UE_IMSCOPE=false/' ../run.sh
+sed -i 's/^USE_IMSCOPE=.*$/USE_IMSCOPE=false/' run.sh
+sed -i 's/^USE_IMSCOPE=.*$/USE_IMSCOPE=false/' run_gdb.sh
+```
+
+</details>
+
+For gNodeB ImScope, see the Next Generation Node B README [\[9\]][gh-gnb-imscope].
 
 ## RF Simulator Server
 
@@ -59,6 +92,8 @@ By default, the RF simulator server is set to the gNodeB host. To make the UE th
 5. 3GPP TS 36.413: Evolved Universal Terrestrial Radio Access Network (E-UTRAN); S1 Application Protocol (S1AP). [https://portal.3gpp.org/desktopmodules/Specifications/SpecificationDetails.aspx?specificationId=2446][ts2446-3gpp]
 6. 3GPP TS 23.401: General Packet Radio Service (GPRS) enhancements for Evolved Universal Terrestrial Radio Access Network (E-UTRAN) access. [https://portal.3gpp.org/desktopmodules/Specifications/SpecificationDetails.aspx?specificationId=849][ts849-3gpp]
 7. ZeroMQ. Duranta. [https://github.com/duranta-project/openairinterface5g/blob/develop/radio/zmq/README.md][zeromq-duranta]
+8. ImScope. Duranta. [https://github.com/duranta-project/openairinterface5g/blob/develop/openair1/PHY/TOOLS/readme.md?ref_type=heads#imscope][duranta-imscope]
+9. Duranta Next Generation Node B. [README.md][gh-gnb-imscope]
 
 <!-- References -->
 
@@ -69,3 +104,5 @@ By default, the RF simulator server is set to the gNodeB host. To make the UE th
 [ts2446-3gpp]: https://portal.3gpp.org/desktopmodules/Specifications/SpecificationDetails.aspx?specificationId=2446
 [ts849-3gpp]: https://portal.3gpp.org/desktopmodules/Specifications/SpecificationDetails.aspx?specificationId=849
 [zeromq-duranta]: https://github.com/duranta-project/openairinterface5g/blob/develop/radio/zmq/README.md
+[duranta-imscope]: https://github.com/duranta-project/openairinterface5g/blob/develop/openair1/PHY/TOOLS/readme.md?ref_type=heads#imscope
+[gh-gnb-imscope]: ../Next_Generation_Node_B/README.md#imscope

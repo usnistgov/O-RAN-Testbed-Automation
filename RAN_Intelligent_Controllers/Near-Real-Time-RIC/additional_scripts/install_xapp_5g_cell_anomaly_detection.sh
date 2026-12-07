@@ -41,10 +41,6 @@ SCRIPT_DIR=$(dirname "$(realpath "$0")")
 PARENT_DIR=$(dirname "$SCRIPT_DIR")
 cd "$PARENT_DIR"
 
-# Run a sudo command every minute to ensure script execution without user interaction
-./install_scripts/start_sudo_refresh.sh
-trap './install_scripts/stop_sudo_refresh.sh 2>/dev/null || true' EXIT
-
 if ! kubectl get pods -n ricplt | grep r4-influxdb-influxdb2 &>/dev/null; then
     echo "The InfluxDB pod is not running, installing it..."
     ./install_scripts/install_influxdb_pod.sh
@@ -96,7 +92,7 @@ git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/a
 
 # Set the token in src/ad_config.ini
 if grep -q "INFLUX_TOKEN *= *.*" src/configuration/config.ini; then
-    echo "Patching src/configuration/config.ini to change 'INFLUX_TOKEN = $INFLUXDB_TOKEN'..."
+    echo "Setting the InfluxDB token in src/configuration/config.ini..."
     sed -i "s/INFLUX_TOKEN *= *.*$/INFLUX_TOKEN = $INFLUXDB_TOKEN/g" src/configuration/config.ini
 else
     echo "Could not find 'INFLUX_TOKEN = *' in src/configuration/config.ini."
@@ -145,18 +141,31 @@ if [ -z "$FIXED_DOCKER_PERMS" ]; then
     fi
 fi
 
+# Run a sudo command every minute to ensure script execution without user interaction
+"$PARENT_DIR/install_scripts/start_sudo_refresh.sh"
+trap '"$PARENT_DIR/install_scripts/stop_sudo_refresh.sh" 2>/dev/null || true' EXIT
+
+BUILD_ARGS=()
+IMPORT_ARGS=()
+case "$(uname -m)" in
+aarch64 | arm64)
+    "$PARENT_DIR/install_scripts/ensure_amd64_emulation.sh"
+    BUILD_ARGS=(--platform linux/amd64)
+    IMPORT_ARGS=(--platform linux/amd64)
+    ;;
+esac
+
 AD_CELL_NEWER_FILE=$([ -f ad-cell.tar ] && find Dockerfile setup.py src -type f -newer ad-cell.tar -print -quit || true)
 if [ ! -f ad-cell.tar ] || [ -n "$AD_CELL_NEWER_FILE" ]; then
-    docker build --network host -t 127.0.0.1:80/ad-cell:latest .
+    docker build "${BUILD_ARGS[@]}" --network host -t 127.0.0.1:80/ad-cell:latest .
     docker save -o ad-cell.tar 127.0.0.1:80/ad-cell:latest
     sudo chmod 755 ad-cell.tar
     sudo chown "${SUDO_USER:-$USER}" ad-cell.tar
-
-    # Import the image into the containerd container runtime
-    sudo ctr -n=k8s.io image import ad-cell.tar
 else
     echo "5G Cell Anamoly Detection xApp (ad-cell) is already built, skipping."
 fi
+
+sudo ctr -n=k8s.io image import "${IMPORT_ARGS[@]}" ad-cell.tar
 
 echo "Onboarding the 5G Cell Anamoly Detection xApp (ad-cell)..."
 OUTPUT=$(sudo dms_cli onboard ./init/config-file_updated.json ./init/schema.json)

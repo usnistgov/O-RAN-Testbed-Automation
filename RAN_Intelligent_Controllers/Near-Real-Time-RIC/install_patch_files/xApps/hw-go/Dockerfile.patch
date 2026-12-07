@@ -1,0 +1,17 @@
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -33,6 +33,7 @@
+
+ ENV GO111MODULE=on GO_ENABLED=0 GOOS=linux
+
++ARG QEMU_GUEST_BASE
+ RUN go build -a -installsuffix cgo -o hw-go hwApp.go
+
+
+@@ -51,4 +52,6 @@
+ RUN ldconfig
+
+ RUN chmod 755 /hw-go
++ARG QEMU_GUEST_BASE
++ENV QEMU_GUEST_BASE=${QEMU_GUEST_BASE}
+ CMD /hw-go

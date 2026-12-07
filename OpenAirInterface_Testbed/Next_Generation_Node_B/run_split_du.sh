@@ -45,6 +45,7 @@ USE_ZMQ_CHANNEL_EMULATOR=false
 ZMQ_THREAD_POOL="-1,-1"
 IMSCOPE_ENABLED=false
 USE_GDB=false
+EXTERNAL_CU=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
     [0-9]*)
@@ -63,15 +64,19 @@ while [[ $# -gt 0 ]]; do
         USE_GDB=true
         shift
         ;;
+    --external-cu)
+        EXTERNAL_CU=true
+        shift
+        ;;
     *)
-        echo "Unknown argument: $1"
+        echo "ERROR: Unknown argument: $1"
         exit 1
         ;;
     esac
 done
 if [ -z "$DU_NUMBER" ]; then
     echo "ERROR: A DU number must be provided as an argument."
-    echo "    For example, $0 1 [--no-rfsim-server] [--imscope] [--gdb]"
+    echo "    For example, $0 1 [--no-rfsim-server] [--imscope] [--gdb] [--external-cu]"
     exit 1
 fi
 if ! [[ "$DU_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
@@ -152,7 +157,7 @@ if [ "$DU_NAMESPACE_EXISTS" = "false" ]; then
 fi
 
 if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
-    if ! "$SCRIPT_DIR/is_cu_ready.sh" | grep -qx true; then
+    if [ "$EXTERNAL_CU" = "false" ] && ! "$SCRIPT_DIR/is_cu_ready.sh" | grep -qx true; then
         echo "CU is not ready. Starting CU in background..."
         "$SCRIPT_DIR/run_background_split_cu.sh"
     fi
@@ -200,8 +205,11 @@ if [ "$USE_GDB" = "true" ]; then
     SOFTMODEM_COMMAND="gdb --args $SOFTMODEM_COMMAND"
 fi
 
+SUDO_ENV_FLAGS=()
 if [ "$IMSCOPE_ENABLED" = "true" ]; then
-    script -q -f -c "$SOFTMODEM_COMMAND" "$SCRIPT_DIR/logs/split_du${DU_NUMBER}_stdout.txt"
-else
-    sudo script -q -f -c "$SOFTMODEM_COMMAND" "$SCRIPT_DIR/logs/split_du${DU_NUMBER}_stdout.txt"
+    if [ -n "${DISPLAY:-}" ] && [ -z "${XAUTHORITY:-}" ] && [ -f "$HOME/.Xauthority" ]; then
+        export XAUTHORITY="$HOME/.Xauthority"
+    fi
+    SUDO_ENV_FLAGS=(--preserve-env=DISPLAY,XAUTHORITY,WAYLAND_DISPLAY,XDG_RUNTIME_DIR)
 fi
+sudo "${SUDO_ENV_FLAGS[@]}" script -q -f -c "$SOFTMODEM_COMMAND" "$SCRIPT_DIR/logs/split_du${DU_NUMBER}_stdout.txt"

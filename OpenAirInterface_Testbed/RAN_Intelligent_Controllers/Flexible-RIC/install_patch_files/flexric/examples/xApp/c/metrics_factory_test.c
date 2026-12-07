@@ -130,6 +130,31 @@ int main(void) {
   generated = process_metric_factory("CU:duplicate", "MR.NRScSSSINR", labels, 128, records, 0);
   CHECK(generated.count == 0);
 
+  init_distribution_records(labels, bins, records, false);
+  for (size_t i = 0; i < 128; i++) {
+    bins[i] = i + 1;
+  }
+  generated = process_metric_factory("DU:rsrp", "L1M.SS-RSRP", labels, 128, records, 0);
+  CHECK(generated.count == 0);
+  records[60].int_val = 2;
+  generated = process_metric_factory("DU:rsrp", "L1M.SS-RSRP", labels, 128, records, 0);
+  CHECK(generated.count == 4);
+  CHECK(generated.metrics[0].real_val == -97.0);
+  CHECK(generated.metrics[3].int_val == 2);
+  free_factory_metrics(&generated);
+
+  bins[60] = 0;
+  generated = process_metric_factory("DU:invalid", "L1M.SS-RSRP", labels, 128, records, 0);
+  CHECK(generated.count == 0);
+  bins[60] = 61;
+  generated = process_metric_factory("DU:rsrp16", "L1M.SS-RSRP", labels, 128, records, 0);
+  CHECK(generated.count == 0);
+  records[16].int_val = 1;
+  generated = process_metric_factory("DU:rsrp16", "L1M.SS-RSRP", labels, 128, records, 0);
+  CHECK(generated.count == 4);
+  CHECK(generated.metrics[1].real_val == -140.0);
+  free_factory_metrics(&generated);
+
   const meas_record_lst_t du_record = {.value = INTEGER_MEAS_VALUE, .int_val = 7};
   const meas_record_lst_t cell_record = {.value = REAL_MEAS_VALUE, .real_val = 8.5};
   kpm_ind_msg_format_1_t du_msg = make_format_1_test_message("DU.Metric", du_record, false);

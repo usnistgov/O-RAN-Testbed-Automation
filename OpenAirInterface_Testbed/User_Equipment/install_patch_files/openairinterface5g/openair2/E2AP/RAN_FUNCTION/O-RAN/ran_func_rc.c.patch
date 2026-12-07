@@ -1,0 +1,116 @@
+diff --git a/openair2/E2AP/RAN_FUNCTION/O-RAN/ran_func_rc.c b/openair2/E2AP/RAN_FUNCTION/O-RAN/ran_func_rc.c
+index 16de61e1ce..228f58a051 100644
+--- a/openair2/E2AP/RAN_FUNCTION/O-RAN/ran_func_rc.c
++++ b/openair2/E2AP/RAN_FUNCTION/O-RAN/ran_func_rc.c
+@@ -15,6 +15,7 @@
+ #include "openair2/RRC/NR/rrc_gNB_du.h"
+ #include "openair2/RRC/NR/rrc_gNB_mobility.h"
+ #include "openair2/RRC/NR/nr_rrc_proto.h"
++#include "openair2/LAYER2/NR_MAC_gNB/nr_mac_gNB.h"
+ 
+ #include <stdio.h>
+ #include <unistd.h>
+@@ -266,7 +267,7 @@ static seq_report_sty_t fill_report_style_1(const char *report_name)
+   return report_style;
+ }
+ 
+-static seq_report_sty_t fill_report_style_5(const char *report_name)
++static seq_report_sty_t fill_report_style_5(const char *report_name, bool du)
+ {
+   seq_report_sty_t report_style = {0};
+ 
+@@ -300,6 +301,14 @@ static seq_report_sty_t fill_report_style_5(const char *report_name)
+   // 9.3.5
+   report_style.ind_msg_type = FORMAT_4_E2SM_RC_IND_MSG;
+ 
++  if (du) {
++    report_style.sz_seq_ran_param = 1;
++    report_style.ran_param = calloc_or_fail(1, sizeof(*report_style.ran_param));
++    report_style.ran_param[0].id = E2SM_RC_RS5_CELL_CONTEXT_INFORMATION;
++    report_style.ran_param[0].name = cp_str_to_ba("Cell Context Information");
++    return report_style;
++  }
++
+   // Sequence of RAN Parameters Supported
+   // [0 - 65535]
+   report_style.sz_seq_ran_param = 2;
+@@ -341,7 +350,7 @@ static void fill_rc_report(ran_func_def_report_t* report)
+ 
+   report->seq_report_sty[0] = fill_report_style_1("Message Copy");
+   report->seq_report_sty[1] = fill_report_style_4("UE Information");
+-  report->seq_report_sty[2] = fill_report_style_5("On Demand Report");
++  report->seq_report_sty[2] = fill_report_style_5("On Demand Report", false);
+ }
+ 
+ static void fill_rc_radio_bearer_ctrl(seq_ctrl_style_t* ctrl_style)
+@@ -699,6 +708,23 @@ static e2sm_rc_func_def_t fill_rc_ran_def_null(void)
+   return def;
+ }
+ 
++static e2sm_rc_func_def_t fill_rc_ran_def_du(void)
++{
++  e2sm_rc_func_def_t def = {0};
++  def.name = fill_rc_ran_func_name();
++
++  def.ev_trig = calloc_or_fail(1, sizeof(*def.ev_trig));
++  def.ev_trig->sz_seq_ev_trg_style = 1;
++  def.ev_trig->seq_ev_trg_style = calloc_or_fail(1, sizeof(*def.ev_trig->seq_ev_trg_style));
++  def.ev_trig->seq_ev_trg_style[0] = fill_ev_tr_format_5("On Demand");
++
++  def.report = calloc_or_fail(1, sizeof(*def.report));
++  def.report->sz_seq_report_sty = 1;
++  def.report->seq_report_sty = calloc_or_fail(1, sizeof(*def.report->seq_report_sty));
++  def.report->seq_report_sty[0] = fill_report_style_5("Common Information", true);
++  return def;
++}
++
+ static e2sm_rc_func_def_t fill_rc_ran_def_cucp(void)
+ {
+   e2sm_rc_func_def_t def = {0};
+@@ -753,7 +779,7 @@ static const fp_rc_func_def ran_def_rc[END_NGRAN_NODE_TYPE] =
+   NULL,
+   fill_rc_ran_def_cu,
+   NULL,
+-  fill_rc_ran_def_null, // DU - at the moment, no Service is supported
++  fill_rc_ran_def_du,
+   NULL,
+   fill_rc_ran_def_cucp,
+   fill_rc_ran_def_null, // CU-UP - at the moment, no Service is supported
+@@ -831,8 +857,8 @@ static void send_aper_ric_ind(const uint32_t ric_req_id, rc_ind_data_t* rc_ind_d
+   printf("[E2 AGENT] Event for RIC request ID %d generated\n", ric_req_id);
+ }
+ 
+-#ifdef NGRAN_GNB_CUCP
+-static nr_cgi_t fill_nr_cgi(plmn_id_t *plmn, uint64_t cell_id)
++#if defined(NGRAN_GNB_CUCP) || defined(NGRAN_GNB_DU)
++static nr_cgi_t fill_nr_cgi(const plmn_id_t *plmn, uint64_t cell_id)
+ {
+   nr_cgi_t cgi = {0};
+   cgi.plmn_id.mcc = plmn->mcc;
+@@ -859,6 +885,26 @@ static rc_ind_data_t* fill_context_info_on_demand(const e2sm_rc_act_def_frmt_1_t
+   rc_ind->msg.format = FORMAT_4_E2SM_RC_IND_MSG;
+ 
+   const ngran_node_t node_type = get_e2_node_type();
++#ifdef NGRAN_GNB_DU
++  if (node_type == ngran_gNB_DU) {
++    const f1ap_setup_req_t *setup = RC.nrmac && RC.nrmac[0] ? RC.nrmac[0]->f1_config.setup_req : NULL;
++    for (size_t i = 0; setup && i < ad->sz_param_report_def; ++i) {
++      if (ad->param_report_def[i].ran_param_id != E2SM_RC_RS5_CELL_CONTEXT_INFORMATION)
++        continue;
++      e2sm_rc_ind_msg_frmt_4_t *frmt = &rc_ind->msg.frmt_4;
++      frmt->sz_seq_cell_info_2 = setup->num_cells_available;
++      frmt->seq_cell_info_2 = calloc_or_fail(setup->num_cells_available, sizeof(*frmt->seq_cell_info_2));
++      for (size_t j = 0; j < setup->num_cells_available; ++j) {
++        const f1ap_served_cell_info_t *cell = &setup->cell[j].info;
++        cell_global_id_t *cgi = &frmt->seq_cell_info_2[j].cell_global_id;
++        cgi->type = NR_CGI_RAT_TYPE;
++        cgi->nr_cgi = fill_nr_cgi(&cell->plmn, cell->nr_cellid);
++      }
++      break;
++    }
++    return rc_ind;
++  }
++#endif
+ #ifdef NGRAN_GNB_CUCP
+   e2sm_rc_ind_msg_frmt_4_t *frmt_4 = &rc_ind->msg.frmt_4;
+   gNB_RRC_INST* rrc = RC.nrrrc[0];

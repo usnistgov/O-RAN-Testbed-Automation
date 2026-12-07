@@ -1,0 +1,36 @@
+diff --git a/src/ric/map_e2_node_sockaddr.c b/src/ric/map_e2_node_sockaddr.c
+index 50ef4e8d..add6c5cb 100644
+--- a/src/ric/map_e2_node_sockaddr.c
++++ b/src/ric/map_e2_node_sockaddr.c
+@@ -121,10 +121,11 @@ global_e2_node_id_t* rm_map_sad_e2_node(map_e2_node_sockaddr_t* m, sctp_info_t c
+   return id;
+ }
+ 
+-sctp_info_t find_map_e2_node_sad(map_e2_node_sockaddr_t* m, global_e2_node_id_t const* id)
++bool find_map_e2_node_sad(map_e2_node_sockaddr_t* m, global_e2_node_id_t const* id, sctp_info_t* out)
+ {
+   assert(m != NULL);
+   assert(id != NULL);
++  assert(out != NULL);
+ 
+   lock_guard(&m->mtx);
+ 
+@@ -134,12 +135,13 @@ sctp_info_t find_map_e2_node_sad(map_e2_node_sockaddr_t* m, global_e2_node_id_t
+   void* end = assoc_end(tree);
+ 
+   it = find_if(tree, it, end, (global_e2_node_id_t*)id, eq_global_e2_node_id_wrapper);
+-  assert(it != end && "E2 Node not found in the tree");
++  if (it == end)
++    return false;
+ 
+   sctp_info_t* s = assoc_value(tree, it);  
+-
+-  //printf("[NEAR-RIC]: nb_id %d port = %d  \n", id->nb_id.nb_id, s->addr.sin_port);
+-
+-  return *s;
++  if (s == NULL)
++    return false;
++  *out = *s;
++  return true;
+ }
+ 

@@ -1,0 +1,128 @@
+--- a/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_ulsch.c
++++ b/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_ulsch.c
+@@ -8,6 +8,7 @@
+ 
+ 
+ #include "LAYER2/NR_MAC_gNB/mac_proto.h"
++#include "LAYER2/NR_MAC_gNB/mac_rrc_dl_handler.h"
+ #include "executables/softmodem-common.h"
+ #include "common/utils/nr/nr_common.h"
+ #include "utils.h"
+@@ -852,6 +853,7 @@
+       return; // transition_ra_connected_nr_ue() already freed UE
+     } else {
+       LOG_A(NR_MAC, "(rnti 0x%04x) CFRA procedure succeeded!\n", UE->rnti);
++      send_pending_nru_status(UE);
+     }
+   }
+ 
+--- a/openair2/LAYER2/NR_MAC_gNB/mac_rrc_dl_handler.c
++++ b/openair2/LAYER2/NR_MAC_gNB/mac_rrc_dl_handler.c
+@@ -85,6 +85,24 @@
+   return out;
+ }
+ 
++void send_pending_nru_status(NR_UE_info_t *UE)
++{
++  instance_t f1inst = get_f1_gtp_instance();
++  if (f1inst < 0)
++    return;
++
++  for (int drb_id = 1; drb_id <= MAX_DRBS_PER_UE; ++drb_id) {
++    const uint32_t drb_mask = 1U << (drb_id - 1);
++    if (!(UE->pending_nru_status_drbs & drb_mask))
++      continue;
++
++    const int desired_buffer_size = nr_rlc_get_available_tx_space(UE->rnti, get_lcid_from_drbid(drb_id));
++    AssertFatal(desired_buffer_size >= 0, "RLC bearer unavailable for DRB %d\n", drb_id);
++    gtpv1uSendInitialNRUStatus(f1inst, UE->rnti, drb_id, desired_buffer_size);
++    UE->pending_nru_status_drbs &= ~drb_mask;
++  }
++}
++
+ static bool check_plmn_identity(const plmn_id_t *check_plmn, const plmn_id_t *plmn)
+ {
+   return plmn->mcc == check_plmn->mcc && plmn->mnc_digit_length == check_plmn->mnc_digit_length && plmn->mnc == check_plmn->mnc;
+@@ -358,6 +376,10 @@
+                                             .dst_addr.length = 32};
+       memcpy(&req.dst_addr.buffer, &drb->up_ul_tnl[0].tl_address, sizeof(uint8_t) * 4); // only IPv4 now
+       resp_drb->up_dl_tnl[0] = f1_drb_gtpu_create(&req);
++      AssertFatal(drb->id > 0 && drb->id <= MAX_DRBS_PER_UE, "Invalid DRB ID %d\n", drb->id);
++      UE->pending_nru_status_drbs |= 1U << (drb->id - 1);
++      if (!UE->ra)
++        send_pending_nru_status(UE);
+     }
+ 
+     if (!cellGroupConfig->rlc_BearerToAddModList)
+--- a/openair2/LAYER2/NR_MAC_gNB/mac_rrc_dl_handler.h
++++ b/openair2/LAYER2/NR_MAC_gNB/mac_rrc_dl_handler.h
+@@ -10,12 +10,15 @@
+ #include "openair2/RRC/NR/MESSAGES/asn1_msg.h"
+ #include "nr_mac_gNB.h"
+ 
++struct NR_UE_info;
++
+ void f1_reset_cu_initiated(const f1ap_reset_t *reset);
+ void f1_reset_acknowledge_du_initiated(const f1ap_reset_ack_t *ack);
+ void f1_setup_response(const f1ap_setup_resp_t *resp);
+ void f1_setup_failure(const f1ap_setup_failure_t *failure);
+ void gnb_du_configuration_update_acknowledge(const f1ap_gnb_du_configuration_update_acknowledge_t *ack);
+ NR_CellGroupConfig_t *clone_CellGroupConfig(const NR_CellGroupConfig_t *orig);
++void send_pending_nru_status(struct NR_UE_info *UE);
+ void ue_context_setup_request(const f1ap_ue_context_setup_req_t *req);
+ void ue_context_modification_request(const f1ap_ue_context_mod_req_t *req);
+ void ue_context_modification_confirm(const f1ap_ue_context_modif_confirm_t *confirm);
+--- a/openair2/LAYER2/NR_MAC_gNB/nr_mac_gNB.h
++++ b/openair2/LAYER2/NR_MAC_gNB/nr_mac_gNB.h
+@@ -901,6 +901,7 @@
+   bool reestablish_rlc;
+   /// set when UE is moved to BWP0 for RA, switch back to first_active_bwp after next RRCReconfigurationComplete
+   bool pending_bwp_restore;
++  uint32_t pending_nru_status_drbs;
+   NR_RA_t *ra;
+   // 3GPP mandates that BWPs are enumerated consecutively, but we only send one (dedicated)
+   // BWP to the UE (and modify that BWP on reconfiguration); consequently, the BWP ID for a
+--- a/openair3/ocp-gtpu/gtp_itf.cpp
++++ b/openair3/ocp-gtpu/gtp_itf.cpp
+@@ -494,6 +494,31 @@
+   return offset;
+ }
+ 
++void gtpv1uSendInitialNRUStatus(instance_t instance, ue_id_t ue_id, int bearer_id, uint32_t desired_buffer_size)
++{
++  pthread_mutex_lock(&globGtp.gtp_lock);
++  getInstRetVoid(compatInst(instance));
++  getUeRetVoid(inst, ue_id);
++  auto bearer_it = ptrUe->second.bearers.find(bearer_id);
++
++  if (bearer_it == ptrUe->second.bearers.end()) {
++    LOG_E(GTPU, "[%ld] GTP-U instance: sending a packet to a non existant UE:RAB: %lx/%x\n", instance, ue_id, bearer_id);
++    pthread_mutex_unlock(&globGtp.gtp_lock);
++    return;
++  }
++
++  gtpv1u_bearer_t bearer = bearer_it->second;
++  pthread_mutex_unlock(&globGtp.gtp_lock);
++
++  gtpu_extension_header_t ext = {
++    .type = GTPU_EXT_DL_DATA_DELIVERY_STATUS,
++    .dl_data_delivery_status = {
++      .desired_buffer_size = desired_buffer_size,
++    }
++  };
++  gtpv1uCreateAndSendMsg(&bearer, GTP_GPDU, NULL, 0, false, false, &ext, 1);
++}
++
+ static void gtpv1uEndTunnel(instance_t instance, gtpv1u_enb_end_marker_req_t *req)
+ {
+   ue_id_t ue_id = req->rnti;
+--- a/openair3/ocp-gtpu/gtp_itf.h
++++ b/openair3/ocp-gtpu/gtp_itf.h
+@@ -144,6 +144,7 @@
+ 
+   void gtpv1uSendDirect(instance_t instance, ue_id_t ue_id, int bearer_id, uint8_t *buf, size_t len, bool seqNumFlag, bool npduNumFlag);
+   void gtpv1uSendDirectWithQFI(instance_t instance, ue_id_t ue_id, int bearer_id, int qfi, uint8_t *buf, size_t len);
++  void gtpv1uSendInitialNRUStatus(instance_t instance, ue_id_t ue_id, int bearer_id, uint32_t desired_buffer_size);
+ 
+   void gtpv1uSendDirectWithNRUSeqNum(instance_t instance,
+                                      ue_id_t ue_id,

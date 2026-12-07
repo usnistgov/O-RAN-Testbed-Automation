@@ -1,0 +1,22 @@
+diff --git a/helm/e2term/templates/configmap.yaml b/helm/e2term/templates/configmap.yaml
+index 2ca8d78..ab6a8a7 100644
+--- a/helm/e2term/templates/configmap.yaml
++++ b/helm/e2term/templates/configmap.yaml
+@@ -39,4 +39,6 @@ data:
+ {{- end }}
+     rte|1100|{{ include "common.servicename.e2mgr.rmr" $topCtx }}.{{ include "common.namespace.platform" $topCtx }}:{{ include "common.serviceport.e2mgr.rmr.data" $topCtx }}
++    rte|1102|{{ include "common.servicename.e2mgr.rmr" $topCtx }}.{{ include "common.namespace.platform" $topCtx }}:{{ include "common.serviceport.e2mgr.rmr.data" $topCtx }}
++    rte|12001|{{ include "common.servicename.e2mgr.rmr" $topCtx }}.{{ include "common.namespace.platform" $topCtx }}:{{ include "common.serviceport.e2mgr.rmr.data" $topCtx }}
+     rte|10020|{{ include "common.servicename.e2mgr.rmr" $topCtx }}.{{ include "common.namespace.platform" $topCtx }}:{{ include "common.serviceport.e2mgr.rmr.data" $topCtx }}
+     rte|10060|
+diff --git a/new-installer/helm/charts/nearrtric/e2term/templates/configmap.yaml b/new-installer/helm/charts/nearrtric/e2term/templates/configmap.yaml
+index 38fe570..41ded83 100644
+--- a/new-installer/helm/charts/nearrtric/e2term/templates/configmap.yaml
++++ b/new-installer/helm/charts/nearrtric/e2term/templates/configmap.yaml
+@@ -39,4 +39,6 @@ data:
+ {{- end }}
+     rte|1100|{{ include "common.servicename.e2mgr.rmr" $topCtx }}.{{ include "common.namespace.platform" $topCtx }}:{{ include "common.serviceport.e2mgr.rmr.data" $topCtx }}
++    rte|1102|{{ include "common.servicename.e2mgr.rmr" $topCtx }}.{{ include "common.namespace.platform" $topCtx }}:{{ include "common.serviceport.e2mgr.rmr.data" $topCtx }}
++    rte|12001|{{ include "common.servicename.e2mgr.rmr" $topCtx }}.{{ include "common.namespace.platform" $topCtx }}:{{ include "common.serviceport.e2mgr.rmr.data" $topCtx }}
+     rte|10020|{{ include "common.servicename.e2mgr.rmr" $topCtx }}.{{ include "common.namespace.platform" $topCtx }}:{{ include "common.serviceport.e2mgr.rmr.data" $topCtx }}
+     rte|10060|

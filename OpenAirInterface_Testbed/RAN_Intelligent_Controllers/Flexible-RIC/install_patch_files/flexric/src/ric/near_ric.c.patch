@@ -1,0 +1,16 @@
+diff --git a/src/ric/near_ric.c b/src/ric/near_ric.c
+index aae2a2c2..825f083b 100644
+--- a/src/ric/near_ric.c
++++ b/src/ric/near_ric.c
+@@ -724,9 +724,8 @@ void control_service_near_ric(near_ric_t* ric, global_e2_node_id_t const* id, ui
+   byte_array_t ba_msg = e2ap_enc_control_request_ric(&ric->ap, &ctrl_req); 
+ 
+ //  struct sockaddr_in const to = find_map_e2_node_sad(&ric->e2_node_sock, id);
+-  e2ap_send_bytes_ric(&ric->ep, id, ba_msg);
+-
+-  printf("[NEAR-RIC]: CONTROL SERVICE sent\n");
++  if (e2ap_send_bytes_ric(&ric->ep, id, ba_msg))
++    printf("[NEAR-RIC]: CONTROL SERVICE sent\n");
+ 
+   e2ap_free_control_request_ric(&ric->ap, &ctrl_req);
+   free_byte_array(ba_msg);

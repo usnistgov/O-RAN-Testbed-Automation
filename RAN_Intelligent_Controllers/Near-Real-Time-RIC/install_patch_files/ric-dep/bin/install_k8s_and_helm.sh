@@ -164,17 +164,21 @@ fi
 if [ "$USE_DOCKER_CE" -eq 0 ]; then # Use docker.io
     DOCKERV="29.1"
 
-    # Select a compatible Docker version for Ubuntu 20.*
+    # Select a compatible Docker version for Ubuntu 20.* and 26.04
     if [[ ${UBUNTU_RELEASE} == 20.* ]]; then
         DOCKERV="26.1"
+    elif [[ ${UBUNTU_RELEASE} == 26.04 ]]; then
+        DOCKERV="29."
     fi
 
 else # Use docker-ce
     DOCKERV="29.5"
 
-    # Select a compatible Docker version for Ubuntu 20.*
+    # Select a compatible Docker version for Ubuntu 20.* and 26.04
     if [[ ${UBUNTU_RELEASE} == 20.* ]]; then
         DOCKERV="28.1"
+    elif [[ ${UBUNTU_RELEASE} == 26.04 ]]; then
+        DOCKERV="29."
     fi
 
     UBUNTU_CODENAME=$(grep -oP '^UBUNTU_CODENAME=\K.*' /etc/os-release 2>/dev/null)
@@ -713,14 +717,14 @@ if [ "$USE_SYSTEMCTL" = true ]; then
     sudo systemctl enable docker
     ATTEMPT=0
     MAX_ATTEMPTS=5
-    while ! sudo systemctl restart docker && [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
+    while [ $ATTEMPT -lt $MAX_ATTEMPTS ] && ! sudo systemctl restart docker; do
         echo "Docker failed to start. Attempt $((ATTEMPT + 1))/$MAX_ATTEMPTS..."
         echo "Checking service status..."
         sudo systemctl status docker.service | grep -A 2 "Active:" || true
         echo "Reviewing recent logs..."
         journalctl -xeu docker.service | tail -20 || true
         sleep 10
-        ((ATTEMPT++))
+        ((++ATTEMPT))
     done
 
     if ! sudo systemctl is-active --quiet docker; then
@@ -992,12 +996,32 @@ else
     sudo env $APTVARS apt-get install -y $APTOPTS kubeadm=${KUBEVERSION} kubelet=${KUBEVERSION} kubectl=${KUBEVERSION}
 fi
 
-# If kubectl command is not found after install, reinstall
-if ! command -v kubectl >/dev/null 2>&1; then
-    echo "kubectl not found after install, retrying with --reinstall..."
-    sudo env $APTVARS apt-get install -y --reinstall kubectl=${KUBEVERSION}
-    if ! command -v kubectl >/dev/null 2>&1; then
-        echo "ERROR: /usr/bin/kubectl still not found after reinstall. Aborting."
+# If kubeadm command is not available after install, reinstall
+if ! sudo kubeadm version >/dev/null 2>&1; then
+    echo "kubeadm is not available after install, retrying with --reinstall..."
+    sudo env $APTVARS apt-get install -y --allow-change-held-packages --reinstall "kubeadm${KUBEVERSION:+=$KUBEVERSION}"
+    if ! sudo kubeadm version >/dev/null 2>&1; then
+        echo "ERROR: kubeadm still unavailable after reinstall."
+        exit 1
+    fi
+fi
+
+# If kubelet command is not available after install, reinstall
+if ! sudo kubelet --version >/dev/null 2>&1; then
+    echo "kubelet is not available after install, retrying with --reinstall..."
+    sudo env $APTVARS apt-get install -y --allow-change-held-packages --reinstall "kubelet${KUBEVERSION:+=$KUBEVERSION}"
+    if ! sudo kubelet --version >/dev/null 2>&1; then
+        echo "ERROR: kubelet still unavailable after reinstall."
+        exit 1
+    fi
+fi
+
+# If kubectl command is not available after install, reinstall
+if ! sudo kubectl version --client >/dev/null 2>&1; then
+    echo "kubectl is not available after install, retrying with --reinstall..."
+    sudo env $APTVARS apt-get install -y --allow-change-held-packages --reinstall "kubectl${KUBEVERSION:+=$KUBEVERSION}"
+    if ! sudo kubectl version --client >/dev/null 2>&1; then
+        echo "ERROR: kubectl still unavailable after reinstall."
         exit 1
     fi
 fi

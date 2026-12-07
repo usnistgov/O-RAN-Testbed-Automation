@@ -34,10 +34,11 @@ echo "# Script: $(realpath "$0") $@"
 set -e
 
 EXPOSE_GNB_TO_HOSTNAME=false
+PDU_SESSION_TIMEOUT=3
+SSB_RSRP_REPORT_ENABLED=false # Set to false for CQI reporting and dynamic MCS (srsRAN_4G only supports false)
 USE_FLEXRIC=false
 USE_ZMQ_CHANNEL_EMULATOR=true
 USE_NIST_ZMQ_CHANNEL_EMULATOR=true # Set to false to use OCUDU’s default one-cell, three-UE ZeroMQ broker
-PDU_SESSION_TIMEOUT=3
 
 if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
     PDU_SESSION_TIMEOUT=30
@@ -58,12 +59,16 @@ GNB_DL_ARFCNS=("368500")
 ZMQ_CHANNEL_EMULATOR_CHANNEL_BW_MHZ=20
 GNB_SRATE_MHZ=23.04
 GNB_BASE_SRATE_HZ=23.04e6
+GNB_CARRIER_BANDWIDTH_RBS=106
+GNB_PRACH_FREQUENCY_START_RBS=3
 #
 # BASE_EXAMPLE_CONFIG_PATH="$SCRIPT_DIR/ocudu/configs/gnb_rf_b200_tdd_n78_20mhz.yml"
 # GNB_DL_ARFCNS=("632628")
 # ZMQ_CHANNEL_EMULATOR_CHANNEL_BW_MHZ=20
 # GNB_SRATE_MHZ=23.04
 # GNB_BASE_SRATE_HZ=23.04e6
+# GNB_CARRIER_BANDWIDTH_RBS=51
+# GNB_PRACH_FREQUENCY_START_RBS=6
 
 usage() {
     echo "Usage: $0 [--disable-e2-term] [--e2-term-address <address>] [--cells <cell_numbers>] [--ues <ue_numbers>]"
@@ -245,14 +250,11 @@ if [ "$ENABLE_E2_TERM" = "true" ]; then
     # If E2_ADDRESS is provided, override logic and force E2 address
     if [ "$E2_ADDRESS" != "null" ]; then
         IP_E2TERM="$E2_ADDRESS"
-        IP_E2TERM_BIND="$E2_ADDRESS"
         echo "E2_ADDRESS provided: $E2_ADDRESS"
         echo "IP_E2TERM: $IP_E2TERM"
         echo "PORT_E2TERM: $PORT_E2TERM"
-        echo "IP_E2TERM_BIND: $IP_E2TERM_BIND"
     elif [ "$USE_FLEXRIC" = "true" ]; then
         IP_E2TERM="127.0.0.1"
-        IP_E2TERM_BIND="127.0.0.1"
         echo "FlexRIC selected. Using IP: $IP_E2TERM, Port: $PORT_E2TERM"
     else
         echo "Fetching E2 termination service IP address..."
@@ -263,22 +265,19 @@ if [ "$ENABLE_E2_TERM" = "true" ]; then
             echo "Could not find kubectl."
             PROMPT_FOR_E2_ADDRESS="true"
         else
-            SERVICE_INFO=$(kubectl get service -n ricplt 2>/dev/null | grep service-ricplt-e2term-sctp || echo "")
-            E2_ENDPOINTS=$(kubectl get endpoints service-ricplt-e2term-sctp -n ricplt -o jsonpath='{.subsets[*].addresses[*].ip}' 2>/dev/null || echo "")
+            SERVICE_INFO=$(kubectl --request-timeout=5s get service -n ricplt -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.clusterIP}{" "}{.spec.ports[?(@.protocol=="SCTP")].port}{"\n"}{end}' 2>/dev/null | awk '$1 ~ /^service-ricplt-e2term-sctp(-|$)/ && NF == 3 {print; exit}')
 
             # Check E2 service availability
             if [ -z "$SERVICE_INFO" ]; then
                 echo "No service found or kubectl command failed."
                 PROMPT_FOR_E2_ADDRESS="true"
-            elif [ -z "$E2_ENDPOINTS" ]; then
-                echo "E2 termination service has no ready endpoints."
-                IP_E2TERM=""
             else
-                # Use awk to extract the IP and the correct port based on the connection context
-                IP_E2TERM=$(echo "$SERVICE_INFO" | awk '{print $3}')
-                PORT_E2TERM=$(echo "$SERVICE_INFO" | awk '{print $5}' | cut -d ':' -f1 | cut -d '/' -f1) # 36422
-
-                if [ -z "$IP_E2TERM" ] || [ "$IP_E2TERM" == "<none>" ]; then
+                read -r SERVICE_NAME IP_E2TERM PORT_E2TERM <<<"$SERVICE_INFO"
+                E2_ENDPOINTS=$(kubectl --request-timeout=5s get endpoints "$SERVICE_NAME" -n ricplt -o jsonpath='{.subsets[*].addresses[*].ip}' 2>/dev/null || true)
+                if [ -z "$E2_ENDPOINTS" ]; then
+                    echo "E2 termination service $SERVICE_NAME has no ready endpoints."
+                    IP_E2TERM=""
+                elif [ "$IP_E2TERM" = "None" ]; then
                     PROMPT_FOR_E2_ADDRESS="true"
                 fi
             fi
@@ -298,10 +297,8 @@ if [ "$ENABLE_E2_TERM" = "true" ]; then
             echo "No E2 address was provided, disabling E2 termination support."
             ENABLE_E2_TERM="false"
         else
-            IP_E2TERM_BIND=$IP_E2TERM
             echo "IP_E2TERM: $IP_E2TERM"
             echo "PORT_E2TERM: $PORT_E2TERM"
-            echo "IP_E2TERM_BIND: $IP_E2TERM_BIND"
         fi
     fi
 fi
@@ -440,12 +437,21 @@ BASE_CELL_NUMBER="${CELL_NUMBERS[0]}"
 BASE_RADIO_PROFILE_INDEX=$(((BASE_CELL_NUMBER - 1) % ${#GNB_DL_ARFCNS[@]}))
 update_yaml "configs/gnb.yaml" "cell_cfg" "dl_arfcn" "${GNB_DL_ARFCNS[$BASE_RADIO_PROFILE_INDEX]}"
 update_yaml "configs/gnb.yaml" "cell_cfg" "pci" "$((BASE_CELL_NUMBER - 1))"
+update_yaml "configs/gnb.yaml" "cell_cfg" "sector_id" "$((BASE_CELL_NUMBER - 1))"
 update_yaml "configs/gnb.yaml" "cell_cfg" "nof_antennas_dl" "1"
 update_yaml "configs/gnb.yaml" "cell_cfg" "nof_antennas_ul" "1"
 update_yaml "configs/gnb.yaml" "cell_cfg" "plmn" $PLMN
 update_yaml "configs/gnb.yaml" "cell_cfg" "tac" $TAC
 update_yaml "configs/gnb.yaml" "cell_cfg.pdsch" "mcs_table" "qam64"
+update_yaml "configs/gnb.yaml" "cell_cfg.pdsch" "min_ue_mcs" "0"
+sed -i '/min_ue_mcs:/ s/$/ # QPSK:0, 16QAM:10, 64QAM:17/' "configs/gnb.yaml" # Add comments for MCS options
+update_yaml "configs/gnb.yaml" "cell_cfg.pdsch" "max_ue_mcs" "28"
+sed -i '/max_ue_mcs:/ s/$/ # QPSK:9, 16QAM:16, 64QAM:28/' "configs/gnb.yaml" # Add comments for MCS options
 update_yaml "configs/gnb.yaml" "cell_cfg.pusch" "mcs_table" "qam64"
+if [ "$SSB_RSRP_REPORT_ENABLED" = "true" ]; then
+    update_yaml "configs/gnb.yaml" "cell_cfg.csi" "ssb_rsrp_report_enabled" "true"
+    update_yaml "configs/gnb.yaml" "cell_cfg.csi" "csi_rs_enabled" "true"
+fi
 
 if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
     update_yaml "configs/gnb.yaml" "cell_cfg" "channel_bandwidth_MHz" "$ZMQ_CHANNEL_EMULATOR_CHANNEL_BW_MHZ"
@@ -453,8 +459,15 @@ if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
     update_yaml "configs/gnb.yaml" "cell_cfg.prach" "total_nof_ra_preambles" "60"
     update_yaml "configs/gnb.yaml" "cell_cfg.prach" "nof_ssb_per_ro" "1"
     update_yaml "configs/gnb.yaml" "cell_cfg.prach" "nof_cb_preambles_per_ssb" "60"
+
+    # Reserve both uplink edges for PUCCH
+    PRACH_FREQUENCY_POSITIONS=$(((GNB_CARRIER_BANDWIDTH_RBS - 2 * GNB_PRACH_FREQUENCY_START_RBS) / 12))
+    if [ "$PRACH_FREQUENCY_POSITIONS" -lt 1 ]; then
+        echo "ERROR: Insufficient uplink bandwidth for PRACH spacing."
+        exit 1
+    fi
+    update_yaml "configs/gnb.yaml" "cell_cfg.prach" "prach_frequency_start" "$GNB_PRACH_FREQUENCY_START_RBS"
     if [ "$CELL_BAND" = "3" ]; then
-        update_yaml "configs/gnb.yaml" "cell_cfg.prach" "prach_frequency_start" "3"
         update_yaml "configs/gnb.yaml" "cell_cfg.pucch" "resource_set_size" "7"
         update_yaml "configs/gnb.yaml" "cell_cfg.pucch" "nof_cell_res_set_configs" "1"
         update_yaml "configs/gnb.yaml" "cell_cfg.pucch" "f1_nof_cyclic_shifts" "1"
@@ -462,7 +475,9 @@ if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
         update_yaml "configs/gnb.yaml" "cell_cfg.pucch" "nof_cell_sr_res" "7"
         update_yaml "configs/gnb.yaml" "cell_cfg.pucch" "nof_cell_csi_res" "7"
     elif [ "$CELL_BAND" = "78" ]; then
-        update_yaml "configs/gnb.yaml" "cell_cfg.csi" "csi_rs_enabled" "false"
+        if [ "$SSB_RSRP_REPORT_ENABLED" != "true" ]; then
+            update_yaml "configs/gnb.yaml" "cell_cfg.csi" "csi_rs_enabled" "false"
+        fi
         update_yaml "configs/gnb.yaml" "cell_cfg.pdcch.common" "coreset0_index" "0"
         update_yaml "configs/gnb.yaml" "cell_cfg.prach" "prach_config_index" "159"
         update_yaml "configs/gnb.yaml" "cell_cfg.prach" "prach_root_sequence_index" "1"
@@ -476,7 +491,11 @@ if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ]; then
         update_yaml "configs/gnb.yaml" "cell_cfg.tdd_ul_dl_cfg" "nof_ul_slots" "2"
         update_yaml "configs/gnb.yaml" "cell_cfg.tdd_ul_dl_cfg" "nof_ul_symbols" "4"
         update_yaml "configs/gnb.yaml" "cell_cfg.pucch" "formats" "f0_and_f2"
-        update_yaml "configs/gnb.yaml" "cell_cfg.pucch" "nof_cell_csi_res" "0"
+        if [ "$SSB_RSRP_REPORT_ENABLED" = "true" ]; then
+            update_yaml "configs/gnb.yaml" "cell_cfg.pucch" "nof_cell_csi_res" "7"
+        else
+            update_yaml "configs/gnb.yaml" "cell_cfg.pucch" "nof_cell_csi_res" "0"
+        fi
     fi
 fi
 
@@ -486,7 +505,10 @@ if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ] && [ "${#CELL_NUMBERS[@]}" -gt 1 ]; 
     for CELL_NUMBER in "${CELL_NUMBERS[@]}"; do
         RADIO_PROFILE_INDEX=$(((CELL_NUMBER - 1) % ${#GNB_DL_ARFCNS[@]}))
         update_yaml "configs/gnb.yaml" "cells[$CELL_COUNT]" "pci" "$((CELL_NUMBER - 1))"
+        update_yaml "configs/gnb.yaml" "cells[$CELL_COUNT]" "sector_id" "$((CELL_NUMBER - 1))"
         update_yaml "configs/gnb.yaml" "cells[$CELL_COUNT]" "dl_arfcn" "${GNB_DL_ARFCNS[$RADIO_PROFILE_INDEX]}"
+        PRACH_FREQUENCY_START=$((GNB_PRACH_FREQUENCY_START_RBS + 12 * (CELL_COUNT % PRACH_FREQUENCY_POSITIONS)))
+        update_yaml "configs/gnb.yaml" "cells[$CELL_COUNT].prach" "prach_frequency_start" "$PRACH_FREQUENCY_START"
         update_yaml "configs/gnb.yaml" "cells[$CELL_COUNT].prach" "prach_root_sequence_index" "$((CELL_COUNT * 64))"
         CELL_COUNT=$((CELL_COUNT + 1))
     done
@@ -549,17 +571,62 @@ for i in "${!SST[@]}"; do
 done
 
 GNB_ID="411"
+GNB_ID_BIT_LENGTH="22"
 RAN_NODE_NAME="ocudugnb01"
 GNB_DU_ID="0"
 update_yaml "configs/gnb.yaml" "" "gnb_id" "$GNB_ID"
-update_yaml "configs/gnb.yaml" "" "gnb_id_bit_length" "22" # Supported: 22-32
+update_yaml "configs/gnb.yaml" "" "gnb_id_bit_length" "$GNB_ID_BIT_LENGTH" # Supported: 22-32
 update_yaml "configs/gnb.yaml" "" "ran_node_name" "$RAN_NODE_NAME"
 update_yaml "configs/gnb.yaml" "" "gnb_du_id" "$GNB_DU_ID"
 
+yq eval -i 'del(.cu_cp.mobility)' "configs/gnb.yaml"
+if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ] && [ "${#CELL_NUMBERS[@]}" -gt 1 ]; then
+    update_yaml "configs/gnb.yaml" "cu_cp.mobility" "trigger_handover_from_measurements" "true"
+    NR_CELL_ID_BASE=$((GNB_ID << (36 - GNB_ID_BIT_LENGTH)))
+    CELL_COUNT=${#CELL_NUMBERS[@]}
+    for CELL_INDEX in "${!CELL_NUMBERS[@]}"; do
+        CELL_NUMBER="${CELL_NUMBERS[$CELL_INDEX]}"
+        update_yaml "configs/gnb.yaml" "cu_cp.mobility.cells[$CELL_INDEX]" "nr_cell_id" "$((NR_CELL_ID_BASE | (CELL_NUMBER - 1)))"
+        update_yaml "configs/gnb.yaml" "cu_cp.mobility.cells[$CELL_INDEX]" "periodic_report_cfg_id" "1"
+        PREVIOUS_CELL_INDEX=$(((CELL_INDEX - 1 + CELL_COUNT) % CELL_COUNT))
+        NEXT_CELL_INDEX=$(((CELL_INDEX + 1) % CELL_COUNT))
+        NEIGHBOR_CELL_INDEXES=("$PREVIOUS_CELL_INDEX")
+        if [ "$NEXT_CELL_INDEX" -ne "$PREVIOUS_CELL_INDEX" ]; then
+            NEIGHBOR_CELL_INDEXES+=("$NEXT_CELL_INDEX")
+        fi
+        NEIGHBOR_INDEX=0
+        for NEIGHBOR_CELL_INDEX in "${NEIGHBOR_CELL_INDEXES[@]}"; do
+            NEIGHBOR_CELL_NUMBER="${CELL_NUMBERS[$NEIGHBOR_CELL_INDEX]}"
+            update_yaml "configs/gnb.yaml" "cu_cp.mobility.cells[$CELL_INDEX].ncells[$NEIGHBOR_INDEX]" "nr_cell_id" "$((NR_CELL_ID_BASE | (NEIGHBOR_CELL_NUMBER - 1)))"
+            yq eval -i ".cu_cp.mobility.cells[$CELL_INDEX].ncells[$NEIGHBOR_INDEX].report_configs = [2]" "configs/gnb.yaml"
+            NEIGHBOR_INDEX=$((NEIGHBOR_INDEX + 1))
+        done
+    done
+    update_yaml "configs/gnb.yaml" "cu_cp.mobility.report_configs[0]" "report_cfg_id" "1"
+    update_yaml "configs/gnb.yaml" "cu_cp.mobility.report_configs[0]" "report_type" "periodical"
+    update_yaml "configs/gnb.yaml" "cu_cp.mobility.report_configs[0]" "report_interval_ms" "1024"
+    update_yaml "configs/gnb.yaml" "cu_cp.mobility.report_configs[1]" "report_cfg_id" "2"
+    update_yaml "configs/gnb.yaml" "cu_cp.mobility.report_configs[1]" "report_type" "event_triggered"
+    update_yaml "configs/gnb.yaml" "cu_cp.mobility.report_configs[1]" "event_triggered_report_type" "a3"
+    update_yaml "configs/gnb.yaml" "cu_cp.mobility.report_configs[1]" "meas_trigger_quantity" "rsrp"
+    update_yaml "configs/gnb.yaml" "cu_cp.mobility.report_configs[1]" "meas_trigger_quantity_offset_db" "3"
+    update_yaml "configs/gnb.yaml" "cu_cp.mobility.report_configs[1]" "hysteresis_db" "0"
+    update_yaml "configs/gnb.yaml" "cu_cp.mobility.report_configs[1]" "time_to_trigger_ms" "100"
+    update_yaml "configs/gnb.yaml" "cu_cp.mobility.report_configs[1]" "report_interval_ms" "1024"
+fi
+
 # Update configuration values to connect RIC by e2 interface
 if [ "$ENABLE_E2_TERM" = "true" ]; then
-    INTERFACE=$(ip route | grep default | awk '{print $5}' | head -n 1)
-    HOST_IP=$(ip addr show $INTERFACE | grep 'inet ' | awk '{print $2}' | cut -d/ -f1)
+    if [[ "$IP_E2TERM" == 127.* ]]; then
+        IP_E2TERM_BIND="$IP_E2TERM"
+    else
+        INTERFACE=$(ip -4 route show default | awk 'NR == 1 {print $5}')
+        IP_E2TERM_BIND=$(ip -o -4 addr show dev "$INTERFACE" scope global | awk 'NR == 1 {sub(/\/.*/, "", $4); print $4}')
+        if [ -z "$IP_E2TERM_BIND" ]; then
+            echo "ERROR: Could not find a local IPv4 address for E2."
+            exit 1
+        fi
+    fi
 
     update_yaml "configs/gnb.yaml" "e2" "enable_du_e2" "true"
     update_yaml "configs/gnb.yaml" "e2" "enable_cu_cp_e2" "false"
@@ -567,14 +634,7 @@ if [ "$ENABLE_E2_TERM" = "true" ]; then
     update_yaml "configs/gnb.yaml" "e2" "e2sm_kpm_enabled" "true"
     update_yaml "configs/gnb.yaml" "e2" "e2sm_rc_enabled" "true"
     update_yaml "configs/gnb.yaml" "e2" "addr" "$IP_E2TERM"
-    sed -i "0,/addr:/{s/addr: .*/addr: $IP_E2TERM  # E2 terminator address/}" "configs/gnb.yaml"
-
-    if [ -n "$IP_E2TERM_BIND" ]; then
-        update_yaml "configs/gnb.yaml" "e2" "bind_addr" "$IP_E2TERM_BIND"
-    else
-        update_yaml "configs/gnb.yaml" "e2" "bind_addr" "$HOST_IP"
-    fi
-
+    update_yaml "configs/gnb.yaml" "e2" "bind_addr" "$IP_E2TERM_BIND"
     update_yaml "configs/gnb.yaml" "e2" "port" "$PORT_E2TERM"
 else
     update_yaml "configs/gnb.yaml" "e2" "enable_cu_cp_e2" "false"
@@ -661,6 +721,49 @@ update_yaml "configs/gnb.yaml" "remote_control" "enabled" "true"
 
 # For ZeroMQ, change otw_format to default
 update_yaml "configs/gnb.yaml" "ru_sdr" "otw_format" "default"
+
+echo
+echo "Generating configuration for CU..."
+cp ocudu/configs/cu.yml configs/split_cu.yaml
+yq eval -i '.cu_cp = load("configs/gnb.yaml").cu_cp | .cu_cp.f1ap.bind_addrs = "127.0.0.100" | .cu_up.f1u.socket = [{"bind_addr": "127.0.0.100"}]' configs/split_cu.yaml
+yq eval -i '.gnb_id = load("configs/gnb.yaml").gnb_id | .gnb_id_bit_length = load("configs/gnb.yaml").gnb_id_bit_length | .ran_node_name = "ocuducu01"' configs/split_cu.yaml
+yq eval -i '.e2.enable_cu_cp_e2 = load("configs/gnb.yaml").e2.enable_du_e2 | .e2.enable_cu_up_e2 = false | .e2.e2sm_kpm_enabled = load("configs/gnb.yaml").e2.e2sm_kpm_enabled | .e2.e2sm_rc_enabled = load("configs/gnb.yaml").e2.e2sm_rc_enabled | .e2.addrs = (load("configs/gnb.yaml").e2.addr // load("configs/gnb.yaml").e2.addrs) | .e2.bind_addrs = (load("configs/gnb.yaml").e2.bind_addr // load("configs/gnb.yaml").e2.bind_addrs) | .e2.port = load("configs/gnb.yaml").e2.port' configs/split_cu.yaml
+yq eval -i '.e2 |= with_entries(select(.value != null))' configs/split_cu.yaml
+yq eval -i '.metrics.enable_json = true | .metrics.layers.enable_rrc = true | .metrics.layers.enable_pdcp = true' configs/split_cu.yaml
+yq eval -i '.remote_control.enabled = true | .remote_control.bind_addr = "127.0.0.100"' configs/split_cu.yaml
+yq eval -i ".log.filename = \"$SCRIPT_DIR/logs/split_cu.log\" | .log.all_level = \"warning\" | .pcap.ngap_filename = \"$SCRIPT_DIR/logs/split_cu_ngap.pcap\"" configs/split_cu.yaml
+
+yq eval -i 'del(.cu_cp.mobility)' configs/split_cu.yaml
+if [ "$USE_ZMQ_CHANNEL_EMULATOR" = "true" ] && [ "${#CELL_NUMBERS[@]}" -gt 1 ]; then
+    update_yaml "configs/split_cu.yaml" "cu_cp.mobility" "trigger_handover_from_measurements" "true"
+    NR_CELL_ID_BASE=$((GNB_ID << (36 - GNB_ID_BIT_LENGTH)))
+    CELL_COUNT=${#CELL_NUMBERS[@]}
+    for CELL_INDEX in "${!CELL_NUMBERS[@]}"; do
+        CELL_NUMBER="${CELL_NUMBERS[$CELL_INDEX]}"
+        update_yaml "configs/split_cu.yaml" "cu_cp.mobility.cells[$CELL_INDEX]" "nr_cell_id" "$((NR_CELL_ID_BASE | (CELL_NUMBER - 1)))"
+        update_yaml "configs/split_cu.yaml" "cu_cp.mobility.cells[$CELL_INDEX]" "periodic_report_cfg_id" "1"
+        PREVIOUS_CELL_INDEX=$(((CELL_INDEX - 1 + CELL_COUNT) % CELL_COUNT))
+        NEXT_CELL_INDEX=$(((CELL_INDEX + 1) % CELL_COUNT))
+        NEIGHBOR_CELL_INDEXES=("$PREVIOUS_CELL_INDEX")
+        if [ "$NEXT_CELL_INDEX" -ne "$PREVIOUS_CELL_INDEX" ]; then
+            NEIGHBOR_CELL_INDEXES+=("$NEXT_CELL_INDEX")
+        fi
+        NEIGHBOR_INDEX=0
+        for NEIGHBOR_CELL_INDEX in "${NEIGHBOR_CELL_INDEXES[@]}"; do
+            NEIGHBOR_CELL_NUMBER="${CELL_NUMBERS[$NEIGHBOR_CELL_INDEX]}"
+            update_yaml "configs/split_cu.yaml" "cu_cp.mobility.cells[$CELL_INDEX].ncells[$NEIGHBOR_INDEX]" "nr_cell_id" "$((NR_CELL_ID_BASE | (NEIGHBOR_CELL_NUMBER - 1)))"
+            yq eval -i ".cu_cp.mobility.cells[$CELL_INDEX].ncells[$NEIGHBOR_INDEX].report_configs = [2]" configs/split_cu.yaml
+            NEIGHBOR_INDEX=$((NEIGHBOR_INDEX + 1))
+        done
+    done
+    yq eval -i '.cu_cp.mobility.report_configs = load("configs/gnb.yaml").cu_cp.mobility.report_configs' configs/split_cu.yaml
+fi
+echo "    Configured CU."
+
+for CELL_NUMBER in "${CELL_NUMBERS[@]}"; do
+    echo "Generating configuration for DU $CELL_NUMBER..."
+    ./install_scripts/generate_du_configuration.sh "$CELL_NUMBER"
+done
 
 # if [ $(nproc) -lt 4 ]; then
 #    echo "The number of threads is less than 4. Setting nof_threads to $(nproc)."

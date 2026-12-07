@@ -41,10 +41,6 @@ SCRIPT_DIR=$(dirname "$(realpath "$0")")
 PARENT_DIR=$(dirname "$SCRIPT_DIR")
 cd "$PARENT_DIR"
 
-# Run a sudo command every minute to ensure script execution without user interaction
-./install_scripts/start_sudo_refresh.sh
-trap './install_scripts/stop_sudo_refresh.sh 2>/dev/null || true' EXIT
-
 if ! kubectl get pods -n ricplt | grep r4-influxdb-influxdb2 &>/dev/null; then
     echo "The InfluxDB pod is not running, installing it..."
     ./install_scripts/install_influxdb_pod.sh
@@ -77,6 +73,18 @@ if [ ! -f "$INFLUXDB_TOKEN_PATH" ]; then
     kubectl exec -it r4-influxdb-influxdb2-0 --namespace ricplt -- influx auth create --org influxdata --all-access --json >"$INFLUXDB_TOKEN_PATH"
 fi
 INFLUXDB_TOKEN=$(jq -r '.token' "$INFLUXDB_TOKEN_PATH")
+
+if ! git apply --reverse --check "$PARENT_DIR/install_patch_files/xApps/ad/Dockerfile.patch" 2>/dev/null; then
+    git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/ad/Dockerfile.patch"
+fi
+
+if ! git apply --reverse --check "$PARENT_DIR/install_patch_files/xApps/ad/src/ad_train.py.patch" 2>/dev/null; then
+    git apply --verbose "$PARENT_DIR/install_patch_files/xApps/ad/src/ad_train.py.patch"
+fi
+
+if ! git apply --reverse --check "$PARENT_DIR/install_patch_files/xApps/ad/src/ad_model.py.patch" 2>/dev/null; then
+    git apply --verbose "$PARENT_DIR/install_patch_files/xApps/ad/src/ad_model.py.patch"
+fi
 
 git restore src/ad_config.ini
 if [ ! -f "src/ad_config.previous.ini" ]; then
@@ -112,7 +120,7 @@ git apply --verbose --ignore-whitespace "$PARENT_DIR/install_patch_files/xApps/a
 
 # Set the token in src/ad_config.ini
 if grep -q "token *= *.*" src/ad_config.ini; then
-    echo "Patching src/ad_config.ini to change 'token = $INFLUXDB_TOKEN'..."
+    echo "Setting the InfluxDB token in src/ad_config.ini..."
     sed -i "s/token *= *.*$/token = $INFLUXDB_TOKEN/g" src/ad_config.ini
 else
     echo "Could not find 'token = *' in src/ad_config.ini"
@@ -173,18 +181,31 @@ if [ -z "$FIXED_DOCKER_PERMS" ]; then
     fi
 fi
 
+# Run a sudo command every minute to ensure script execution without user interaction
+"$PARENT_DIR/install_scripts/start_sudo_refresh.sh"
+trap '"$PARENT_DIR/install_scripts/stop_sudo_refresh.sh" 2>/dev/null || true' EXIT
+
+BUILD_ARGS=()
+IMPORT_ARGS=()
+case "$(uname -m)" in
+aarch64 | arm64)
+    "$PARENT_DIR/install_scripts/ensure_amd64_emulation.sh"
+    BUILD_ARGS=(--platform linux/amd64)
+    IMPORT_ARGS=(--platform linux/amd64)
+    ;;
+esac
+
 AD_NEWER_FILE=$([ -f ad.tar ] && find Dockerfile setup.py src -type f -newer ad.tar -print -quit || true)
 if [ ! -f ad.tar ] || [ -n "$AD_NEWER_FILE" ]; then
-    docker build --network host -t 127.0.0.1:80/ad:latest .
+    docker build "${BUILD_ARGS[@]}" --network host -t 127.0.0.1:80/ad:latest .
     docker save -o ad.tar 127.0.0.1:80/ad:latest
     sudo chmod 755 ad.tar
     sudo chown "${SUDO_USER:-$USER}" ad.tar
-
-    # Import the image into the containerd container runtime
-    sudo ctr -n=k8s.io image import ad.tar
 else
     echo "Anamoly Detection xApp (ad) is already built, skipping."
 fi
+
+sudo ctr -n=k8s.io image import "${IMPORT_ARGS[@]}" ad.tar
 
 echo "Onboarding the Anamoly Detection xApp (ad)..."
 OUTPUT=$(sudo dms_cli onboard ./xapp-descriptor/config_updated.json ./xapp-descriptor/schema.json)
@@ -224,8 +245,8 @@ fi
 
 echo "Starting AD sample data loader inside the xApp pod..."
 kubectl rollout status deployment/ricxapp-ad -n ricxapp --timeout=120s
-POD_NAME=$(kubectl get pods -n ricxapp -l app=ricxapp-ad -o jsonpath='{.items[0].metadata.name}')
-kubectl exec -n ricxapp "$POD_NAME" -- /bin/sh -c "pgrep -f '[p]ython3 insert.py' >/dev/null || setsid -f /bin/sh -c 'cd /src && exec python3 insert.py >/tmp/ad_insert.log 2>&1 </dev/null'"
+POD_NAME=$(kubectl get pods -n ricxapp -l app=ricxapp-ad -o json | jq -er 'first(.items[] | select(.metadata.deletionTimestamp == null and any(.status.conditions[]?; .type == "Ready" and .status == "True")) | .metadata.name)')
+kubectl exec -n ricxapp "$POD_NAME" -- /bin/sh -c "cd /src && setsid -f flock -n -F /tmp/ad_insert.lock /bin/sh -c 'exec python3 insert.py >/tmp/ad_insert.log 2>&1 </dev/null'"
 
 cd "$PARENT_DIR"
 

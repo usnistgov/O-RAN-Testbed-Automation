@@ -28,39 +28,29 @@
 # damage to property. The software developed by NIST employees is not subject to
 # copyright protection within the United States.
 
-CURRENT_DIR=$(pwd)
+SCRIPT_DIR=$(dirname "$(realpath "$0")")
+CORE_OPTIONS="$SCRIPT_DIR/../options.yaml"
+CORE_TO_USE=$(yq eval '.core_to_use // ""' "$CORE_OPTIONS" 2>/dev/null)
+
+case "$CORE_TO_USE" in
+5gdeploy-open5gs) CORE_LABEL="5GDeploy: Open5GS" ;;
+5gdeploy-free5gc) CORE_LABEL="5GDeploy: free5GC" ;;
+5gdeploy-phoenix) CORE_LABEL="5GDeploy: Phoenix" ;;
+5gdeploy-oai) CORE_LABEL="5GDeploy: OAI 5GC" ;;
+*) CORE_LABEL="5GDeploy" ;;
+esac
 
 if ! command -v docker >/dev/null 2>&1; then
-    echo "5gdeploy: NOT_RUNNING"
+    echo "5G Core ($CORE_LABEL): NOT_RUNNING"
     exit 0
 fi
 
-# Check if docker is accessible from the current user, and if not, repair its permissions
-if [ -z "$FIXED_DOCKER_PERMS" ]; then
-    if ! OUTPUT=$(docker info 2>&1); then
-        if echo "$OUTPUT" | grep -qiE 'permission denied|cannot connect to the docker daemon'; then
-            echo "Docker permissions will repair on reboot."
-            sudo groupadd -f docker
-            if [ -n "$SUDO_USER" ]; then
-                sudo usermod -aG docker "${SUDO_USER:-root}"
-            else
-                sudo usermod -aG docker "${USER:-root}"
-            fi
-            # Rather than requiring a reboot to apply docker permissions, set the docker group and re-run the parent script
-            export FIXED_DOCKER_PERMS=1
-            if ! command -v sg &>/dev/null; then
-                echo
-                echo "WARNING: Could not find set group (sg) command, docker may fail without sudo until the system reboots."
-                echo
-            else
-                exec sg docker -c "$(printf '%q ' "$CURRENT_DIR/$0" "$@")"
-            fi
-        fi
-    fi
-fi
-
-if docker ps --filter "name=^amf$" --format '{{.Names}}' | grep -q "^amf$"; then
-    echo "5gdeploy: RUNNING"
+RUNNING_CONTAINERS=$(docker ps --format '{{.Names}}' 2>/dev/null) || {
+    echo "5G Core ($CORE_LABEL): NOT_RUNNING"
+    exit 0
+}
+if printf '%s\n' "$RUNNING_CONTAINERS" | grep -qx "amf"; then
+    echo "5G Core ($CORE_LABEL): RUNNING"
 else
-    echo "5gdeploy: NOT_RUNNING"
+    echo "5G Core ($CORE_LABEL): NOT_RUNNING"
 fi

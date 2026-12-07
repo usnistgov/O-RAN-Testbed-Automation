@@ -34,8 +34,8 @@ set -e
 RADIO_TYPE="SIMU"                  # Set to "SIMU", "ZMQ", or "USRP"
 USE_NIST_ZMQ_CHANNEL_EMULATOR=true # Set to false to use OCUDU’s default one-cell, three-UE ZeroMQ broker
 MAKE_GNB_E2_NODE=true
-MAKE_CU_E2_NODE=false
-MAKE_DU_E2_NODE=true
+MAKE_CU_E2_NODE=true        # MR.NRScSSSINR is collected by RRC and exposed at NRCellCU scope (28.552 clause 5.1.1.32.1(f))
+MAKE_DU_E2_NODE=true        # L1M.SS-RSRP and DU/MAC measurements exposed from each DU
 ENABLE_NEIGHBOR_CONFIG=true # Allows automatic A2 and A3 event handovers
 NEAR_RIC_IP_ADDR="127.0.0.1"
 
@@ -112,7 +112,7 @@ usage() {
 
 UE_NUMBERS=()
 CELL_NUMBERS=()
-while [ $# -gt 0 ]; do
+while [[ $# -gt 0 ]]; do
     case "$1" in
     -h | --help)
         usage
@@ -159,7 +159,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ ! -x "openairinterface5g/cmake_targets/ran_build/build/nr-softmodem" ]; then
-    echo "ERROR: The Duranta OpenAirInterface gNodeB is not installed." >&2
+    echo "ERROR: Duranta OpenAirInterface gNodeB is not installed." >&2
     exit 1
 fi
 

@@ -28,6 +28,11 @@
 # damage to property. The software developed by NIST employees is not subject to
 # copyright protection within the United States.
 
+if pgrep -f "[x]app_handover_trigger" >/dev/null; then
+    echo "Stopping xApp Handover Trigger..."
+    pkill -f -9 "[x]app_handover_trigger"
+fi
+
 if pgrep -f "[x]app_kpm_moni_write_to_csv" >/dev/null; then
     echo "Stopping xApp KPM Moni (CSV)..."
     pkill -9 -f "[x]app_kpm_moni_write_to_csv"
